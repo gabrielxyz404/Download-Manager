@@ -378,7 +378,9 @@ class GuiTests(unittest.TestCase):
             self.svc.settings.save()
 
     def test_delete_removes_unfinished_files(self):
-        Handler.delay = 0.05
+        # (slow enough that it is still downloading when paused: at 0.05 s per piece a fast
+        # Windows runner once finished the whole file first)
+        Handler.delay = 0.2
         app = self.open_app()
         app.add_download(self.base + "/apagar.bin", self.dl, 2)
         task = self.svc.manager.tasks[0]
