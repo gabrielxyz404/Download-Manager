@@ -34,6 +34,9 @@ jobs:
           --icon flowdl/icon.ico
           --add-data "flowdl/*.png;flowdl" --add-data "flowdl/icon.ico;flowdl"
           --paths . --collect-submodules flowdl --collect-submodules yt_dlp
+          --exclude-module idlelib --exclude-module turtledemo --exclude-module turtle --exclude-module lib2to3
+          --exclude-module pydoc_data --exclude-module ensurepip --exclude-module venv --exclude-module test
+          --exclude-module tkinter.test --exclude-module unittest.test
           packaging/launcher.py
 
       - name: Testar o .exe

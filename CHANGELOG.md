@@ -1,5 +1,23 @@
 # Novidades do Flow Downloads
 
+## 0.9.25
+
+**Fluidez, peso e estabilidade (medido antes e depois):**
+- **Lista de downloads muito mais leve.** Antes, a janela reescrevia todas as linhas duas vezes por segundo. Agora só atualiza o que mudou, e a categoria de cada download fica guardada em memória (até as regras mudarem).
+
+  | Downloads na lista | Antes | Agora |
+  |---|---|---|
+  | 100 | 5,3 ms | 1,3 ms |
+  | 1000 | 28 ms | 6,8 ms |
+  | 3000 | 95 ms | 16,7 ms |
+
+- **Instalação mais pequena:** ficam de fora partes do Python que a app nunca usa (editor IDLE, módulos de testes, instaladores do Python).
+- **Medido e sem alterações necessárias:**
+  - motor de download com 0,8 ms de processador por MB (mais de 1 GB/s numa rede local) e ~40 MB de memória a baixar;
+  - janela aberta em 0,1–0,25 s, mesmo com 3000 downloads na lista;
+  - 300 downloads seguidos: 0 falhados, sem fugas de memória, threads ou ficheiros abertos;
+  - ficheiros reais da internet tão rápidos como uma ligação única, mesmo os pequenos.
+
 ## 0.9.24
 
 Auditoria às versões 0.9.16–0.9.23: uma revisão de código independente encontrou 12 problemas. Estão todos corrigidos, cada um com um teste automático:

@@ -1864,6 +1864,10 @@ class App(tk.Tk):
         self.scheduler = service.scheduler
         self.colors = THEMES[theme_name(self.settings)]
         self._last_clip = ""
+        self._shown_rows: dict = {}  # id -> (values, tags, position) as last put in the list
+        self._cat_cache: dict = {}  # (name, link) -> category
+        self._cat_rules = None
+        self._shown_order: list = []
         self._statuses: dict[str, str] = {t.id: t.status for t in self.manager.tasks}
         self._filter = "all"
         self._last_save = time.monotonic()
@@ -2868,7 +2872,16 @@ class App(tk.Tk):
     def _category(self, t) -> str:
         if getattr(t, "kind", "") == "video":
             return t.category
-        return pick_category(t.filename or name_from_url(t.url), t.url, rules=self.settings.category_rules())
+        # (remembered: working it out for every row twice a second was most of the cost of
+        # redrawing a long list; forgotten when the rules change - see _refresh)
+        key = (t.filename, t.url)
+        cat = self._cat_cache.get(key)
+        if cat is None:
+            if len(self._cat_cache) > 20000:
+                self._cat_cache.clear()
+            cat = self._cat_cache[key] = pick_category(t.filename or name_from_url(t.url), t.url,
+                                                       rules=self.settings.category_rules())
+        return cat
 
     def _visible(self, t) -> bool:
         f = self._filter
@@ -2929,18 +2942,36 @@ class App(tk.Tk):
                 self.manager.save()  # keep progress in the list file
         total_speed = 0.0
         active = 0
+        rules_now = repr(self.settings.categories)
+        if rules_now != self._cat_rules:
+            self._cat_rules, self._cat_cache = rules_now, {}
         visible = [t for t in self.manager.tasks if self._visible(t)]
-        visible_ids = {t.id for t in visible}
-        for iid in self.tree.get_children():
-            if iid not in visible_ids:
-                self.tree.delete(iid)
+        visible_ids = [t.id for t in visible]
+        # Only what changed goes to the list: rewriting every row twice a second cost 28 ms
+        # with 1000 downloads (95 ms with 3000) - the window stuttered.
+        shown = self._shown_rows
+        if visible_ids != self._shown_order:
+            keep = set(visible_ids)
+            for iid in list(shown):
+                if iid not in keep:
+                    if self.tree.exists(iid):
+                        self.tree.delete(iid)
+                    del shown[iid]
         for idx, t in enumerate(visible):
             values = self._row(t)
-            if self.tree.exists(t.id):
-                self.tree.item(t.id, values=values, tags=(t.status,) + (("stripe",) if idx % 2 else ()))
-                self.tree.move(t.id, "", idx)
+            tags = (t.status,) + (("stripe",) if idx % 2 else ())
+            before = shown.get(t.id)
+            if before is None or not self.tree.exists(t.id):
+                if self.tree.exists(t.id):
+                    self.tree.delete(t.id)
+                self.tree.insert("", idx, iid=t.id, values=values, tags=tags)
             else:
-                self.tree.insert("", idx, iid=t.id, values=values, tags=(t.status,) + (("stripe",) if idx % 2 else ()))
+                if before[0] != values or before[1] != tags:
+                    self.tree.item(t.id, values=values, tags=tags)
+                if before[2] != idx:
+                    self.tree.move(t.id, "", idx)
+            shown[t.id] = (values, tags, idx)
+        self._shown_order = visible_ids
         for t in self.manager.tasks:
             total_speed += t.speed
             active += t.is_running()

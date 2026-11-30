@@ -333,6 +333,34 @@ class GuiTests(unittest.TestCase):
         finally:
             server.shutdown()
 
+    def test_list_redraw_touches_only_what_changed(self):
+        """Fluidity: the list was rewritten whole twice a second (28 ms with 1000 downloads).
+        Now an unchanged row costs nothing; a change, a removal, a new rule still show."""
+        app = self.open_app()
+        for i in range(5):
+            app.add_download(self.base + f"/lista{i}.bin", self.dl, 2, start=False)
+        app._refresh(schedule=False)
+        with mock.patch.object(app.tree, "item", wraps=app.tree.item) as item, \
+                mock.patch.object(app.tree, "move", wraps=app.tree.move) as move:
+            app._refresh(schedule=False)
+            self.assertEqual((item.call_count, move.call_count), (0, 0))
+            t = self.svc.manager.tasks[2]
+            t.filename = "renomeado.zip"
+            app._refresh(schedule=False)
+            self.assertEqual(item.call_count, 1)
+        self.assertEqual(app.tree.item(t.id)["values"][0], "renomeado.zip")
+        self.assertEqual(app.tree.item(t.id)["values"][7], "Compactados")
+        self.svc.settings.categories = [{"name": "Meus", "exts": ["zip"], "folder": "Meus"}]
+        try:
+            app._refresh(schedule=False)
+            self.assertEqual(app.tree.item(t.id)["values"][7], "Meus")  # (new rules: recomputed)
+        finally:
+            self.svc.settings.categories = []
+        self.svc.manager.remove(t)
+        app._refresh(schedule=False)
+        self.assertFalse(app.tree.exists(t.id))
+        self.assertEqual(len(app.tree.get_children()), 4)
+
     def test_connections_per_download_setting(self):
         """Configurações -> Downloads: the maximum for new downloads (before, only the "+"
         window had it), and the "+" window starts from it."""
