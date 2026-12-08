@@ -1,5 +1,14 @@
 # Novidades do Flow Downloads
 
+## 0.9.28
+
+**Novo: vídeos em streaming (HLS `.m3u8` e DASH `.mpd`) baixados pela própria app**, sem precisar do yt-dlp.
+- Cola o link `.m3u8`/`.mpd` (ou deixa a extensão apanhá-lo numa página): a app lê as qualidades disponíveis e mostra uma linha por qualidade.
+- As partes do vídeo vêm em paralelo, com as ligações das Configurações, e no fim são juntas num só ficheiro `.mp4`.
+- Aguenta vídeo e áudio separados (com ffmpeg) e streams cifrados com AES-128.
+- Pausar e continuar funciona: as partes já baixadas ficam guardadas.
+- Transmissões ao vivo e vídeos com DRM não são suportados: a app avisa em vez de falhar.
+
 ## 0.9.27
 
 **Novo: ver um vídeo (ou ouvir uma música) enquanto ainda baixa.** Botão direito no download → **▶ Ver enquanto baixa**.

@@ -448,6 +448,35 @@ class GuiTests(unittest.TestCase):
         self.assertTrue(opened[0].endswith("filme.mp4"))
         task.pause()
 
+    def test_stream_link_qualities_and_download(self):
+        """A .m3u8 link: the app reads the qualities itself and joins the pieces (no yt-dlp)."""
+        import shutil
+        import subprocess
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg não instalado")
+        site = os.path.join(self.site, "hls")
+        os.makedirs(site, exist_ok=True)
+        src = os.path.join(site, "src.mp4")
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25",
+                        "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", src], check=True)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", src, "-c", "copy", "-f", "hls", "-hls_time", "1",
+                        "-hls_playlist_type", "vod", os.path.join(site, "index.m3u8")], check=True)
+        url = f"{self.site_url}/hls/index.m3u8"
+        app = self.open_app()
+        app.url_var.set(url)
+        app._quick_add()
+        dlg = next(w for w in app.winfo_children() if isinstance(w, self.gui.VideoDialog))
+        self.assertTrue(pump(app, 10, lambda: any(i for i in dlg.tree.get_children() if "s0" in i)))
+        dlg.name_var.set("transmissao")
+        dlg.tree.selection_set(next(i for i in dlg.tree.get_children() if "s0" in i))
+        dlg._download()
+        task = self.svc.manager.tasks[-1]
+        self.assertEqual(task.kind, "stream")
+        self.wait_status(task, "Concluído", 60)
+        self.assertTrue(task.path.endswith(".mp4"))
+        self.svc.manager.save()
+        self.assertIn('"kind": "stream"', read_text(self.svc.manager.db_path))
+
     def test_connections_per_download_setting(self):
         """Configurações -> Downloads: the maximum for new downloads (before, only the "+"
         window had it), and the "+" window starts from it."""

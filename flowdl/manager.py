@@ -24,6 +24,9 @@ def task_from_dict(d: dict):
 
 
 def _task_from_dict(d: dict):
+    if d.get("kind") == "stream":
+        from .stream import StreamTask
+        return StreamTask.from_dict(d)
     if d.get("kind") == "ftp":
         from .ftp import FtpTask
         return FtpTask.from_dict(d)

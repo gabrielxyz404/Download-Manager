@@ -732,14 +732,69 @@ class VideoDialog(tk.Toplevel):
         iid = f"m{len(self.choices)}"
         name = urllib.parse.unquote(urllib.parse.urlparse(m["url"]).path.rsplit("/", 1)[-1]) or "arquivo"
         if m.get("hls"):
+            # A stream (HLS / DASH): the app reads its qualities itself (no yt-dlp needed); the
+            # row is replaced by one row per quality when they are known.
             self.choices[iid] = {"type": "hls", "url": m["url"]}
-            self.tree.insert("", "end", iid=iid, values=("Transmissão (HLS)", name))
+            self.tree.insert("", "end", iid=iid, values=("Transmissão: a ler as qualidades...", name))
+            self._stream_lookup(iid, m["url"], name)
         else:
             self.choices[iid] = {"type": "file", "url": m["url"]}
             size = format_size(m["size"]) if m.get("size") else "tamanho ?"
             self.tree.insert("", "end", iid=iid, values=("Arquivo direto", f"{name} — {size}"))
 
+    def _cookie_headers(self) -> dict:
+        """The browser's cookies (cookie_jar) as the Cookie header for each site."""
+        out: dict = {}
+        for c in self.cookie_jar:
+            if isinstance(c, dict) and c.get("name") and c.get("domain"):
+                host = str(c["domain"]).lstrip(".").lower()
+                out[host] = (out[host] + "; " if host in out else "") + f"{c['name']}={c.get('value', '')}"
+        return out
+
+    def _stream_lookup(self, iid: str, url: str, name: str) -> None:
+        from . import stream
+        q: queue.Queue = queue.Queue()
+        headers = dict(self.headers)
+        cookies = self._cookie_headers()
+
+        def work():
+            try:
+                q.put(("ok", stream.options(url, headers, cookies)))
+            except stream.StreamError as exc:
+                q.put(("no", str(exc)))
+            except Exception as exc:  # noqa: BLE001 - yt-dlp may still manage it
+                q.put(("err", f"{type(exc).__name__}: {exc}"))
+        threading.Thread(target=work, daemon=True).start()
+
+        def poll():
+            if not self.winfo_exists():
+                return
+            try:
+                kind, data = q.get_nowait()
+            except queue.Empty:
+                self.after(200, poll)
+                return
+            if kind != "ok":
+                # (DRM / live: said plainly; anything else: yt-dlp may still manage it)
+                self.tree.item(iid, values=(f"Transmissão: {data[:60]}" if kind == "no"
+                                            else "Transmissão (pelo yt-dlp)", name))
+                if kind == "no":
+                    self.choices[iid] = {"type": "none", "url": url, "why": data}
+                return
+            at = self.tree.index(iid)
+            self.tree.delete(iid)
+            del self.choices[iid]
+            for n, opt in enumerate(data):
+                sid = f"{iid}s{n}"
+                self.choices[sid] = {"type": "stream", "url": url, "opt": opt, "cookies": cookies}
+                self.tree.insert("", at + n, iid=sid, values=(f"Transmissão {opt['label']}", name))
+            self._select_first()
+        self.after(200, poll)
+
     def _lookup(self) -> None:
+        if self.page.split("?")[0].lower().endswith((".m3u8", ".mpd")) and self.media:
+            self.info.set("Escolha a qualidade e clique em Baixar.")  # (a stream link: read by the app)
+            return
         if not video.available():
             self.info.set("Para vídeos do YouTube, Instagram, TikTok etc. é preciso o yt-dlp (gratuito). "
                           "Clique em 'Instalar suporte a vídeos'.")
@@ -817,8 +872,21 @@ class VideoDialog(tk.Toplevel):
             return
         c = self.choices[sel[0]]
         s = self.app.settings
+        if c["type"] == "none":
+            messagebox.showinfo("Transmissão", f"Não é possível baixar esta transmissão: {c['why']}.", parent=self)
+            return
         if c["type"] == "file":
             self.app.add_download(c["url"], s.dest_dir, s.connections, True, None, self.headers)
+        elif c["type"] == "stream":
+            from .stream import StreamTask
+            folder = s.dest_dir
+            if s.category_folders:
+                folder = folder_for(s.dest_dir, "x.m4a" if c["opt"].get("video") is None else "x.mp4",
+                                    rules=s.category_rules())
+            task = StreamTask(c["url"], folder, c["opt"], self.name_var.get(), s.connections,
+                              headers=self.headers, cookies=c.get("cookies") or None)
+            self.app.manager.add_task(task)
+            self.app.status_var.set(f"Vídeo adicionado: {self.name_var.get()}")
         else:
             if not video.available():
                 messagebox.showinfo("yt-dlp necessário", "Instale o suporte a vídeos primeiro.", parent=self)
@@ -1615,7 +1683,7 @@ class DetailsPanel(ttk.Frame):
         self._set_rows(rows)
         self._buttons(buttons)
         show_map = (app.settings.show_parts_map and st != Status.COMPLETED and bool(t.size)
-                    and getattr(t, "kind", "") != "video")
+                    and getattr(t, "kind", "") != "video" and hasattr(t, "segments"))
         if show_map:
             self.map_box.pack(anchor="w", fill="x", before=self.buttons)
             self._draw_map(t)
@@ -2559,7 +2627,9 @@ class App(tk.Tk):
                                    parent=self)
             return
         self.url_var.set("")
-        if is_video_site(url):
+        if url.split("?")[0].lower().endswith((".m3u8", ".mpd")):
+            VideoDialog(self, url, None, [{"url": url, "hls": True}])  # (a stream: qualities, joined)
+        elif is_video_site(url):
             self.open_video_dialog(url)
         else:
             self.ask_if_duplicate(url, None, lambda: self.add_download(
