@@ -1,5 +1,26 @@
 # Novidades do Flow Downloads
 
+## 0.9.26
+
+**Novo: ordenar a fila.** Os primeiros da lista começam primeiro.
+- Arrasta os downloads com o rato, ou usa o botão direito → **Ordem na fila** (Para o topo, Subir, Descer, Para o fim).
+- Atalhos: Ctrl+↑, Ctrl+↓, Ctrl+Home e Ctrl+End. Vários selecionados mexem-se juntos.
+
+**Novo: adicionar vários links de uma vez** (⚙ → Adicionar vários links, ou Ctrl+Shift+N).
+- Cola uma lista, ou texto com links no meio.
+- Ou usa um padrão: `ficheiro[001-100].zip`, `parte[a-e].rar` ou `[2024-2026]/[01-12].pdf`, com vários padrões combinados.
+- Mostra quantos links encontrou; escolhe a pasta e a fila.
+
+**Novo: modos de velocidade.**
+- **Máxima** (sem limite), **Normal** (o limite das Configurações) ou **Baixa** (1024 KB/s e até 2 ligações por download, os dois ajustáveis: para jogar ou ver vídeos enquanto baixa).
+- Um clique no ícone ao lado do relógio, em ⚙ → Modo de velocidade ou em Configurações → Velocidade.
+- Muda logo a velocidade dos downloads a decorrer.
+
+**Novo: ⚙ → Exportar relatório.** Um ficheiro de texto com a versão, as configurações principais, o estado de todos os downloads, o diagnóstico dos que falharam e os últimos eventos. Serve para mandar quando algo correr mal e não leva links completos, senhas nem cookies (só o nome dos sites).
+
+- A procura de atualizações passa também pelo proxy escolhido na app (Tor).
+- Teste longo no Windows: o CI corre agora 15 minutos de downloads com pausas, ligações que caem e servidores que param, à procura de ficheiros presos, threads e memória a acumular.
+
 ## 0.9.25
 
 **Fluidez, peso e estabilidade (medido antes e depois):**

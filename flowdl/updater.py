@@ -31,13 +31,20 @@ def version_key(v: str) -> tuple:
 
 
 def _get(url: str, timeout: float = 30, accept: str = "application/octet-stream") -> bytes:
-    from .engine import USER_AGENT
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
+    """(Through the proxy chosen in the app, like the downloads - before, the update check
+    ignored it: with Tor chosen, it still went straight to GitHub.)"""
+    from . import net
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read(200 * 1024 * 1024)
+        return net.fetch(url, 200 * 1024 * 1024, {"Accept": accept}, timeout=timeout)[2]
     except http.client.HTTPException as exc:  # a broken answer is a connection problem too
         raise OSError(f"resposta inválida do servidor ({type(exc).__name__})") from exc
+    except ValueError as exc:  # (bigger than any installer)
+        raise OSError(str(exc)) from exc
+
+
+def net_error():
+    from .net import HTTPError
+    return HTTPError
 
 
 class Update:
@@ -60,7 +67,7 @@ def _check(current: str | None = None) -> tuple[Update | None, str]:
     current = current or __version__
     try:
         data = json.loads(_get(API, 20, "application/vnd.github+json").decode("utf-8", "replace"))
-    except urllib.error.HTTPError as exc:
+    except (urllib.error.HTTPError, net_error()) as exc:
         if exc.code == 404:
             return None, ("Não consegui ver a página de versões (o repositório no GitHub é privado, "
                           "ou ainda não há versões publicadas).")

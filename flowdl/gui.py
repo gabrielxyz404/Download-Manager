@@ -19,7 +19,7 @@ from . import grabber, video
 from . import autostart
 from .categories import CATEGORIES, OTHER, default_rules, folder_for, name_from_url, pick_category
 from .engine import Status, format_size, format_time
-from .limiter import GLOBAL_LIMITER
+from .limiter import GLOBAL_LIMITER  # noqa: F401 (used by the tests)
 from .manager import config_dir
 from .paths import FROZEN, install_dir
 from .scheduler import ACTIONS, shutdown_computer, sleep_computer
@@ -316,6 +316,91 @@ class SchedulerDialog(tk.Toplevel):
         self.app.settings.scheduler = s.to_dict()
         self.app.settings.save()
         self.app.status_var.set("Agendamento salvo")
+        self.destroy()
+
+
+class BatchDialog(tk.Toplevel):
+    """Several links at once: pasted (one per line, or among other text) or a pattern like
+    https://site.com/img[001-120].jpg (see batch.py)."""
+
+    def __init__(self, app: "App"):
+        super().__init__(app)
+        self.app = app
+        self.title("Adicionar vários links")
+        app.attach_dialog(self)
+        self.geometry("640x460")
+        frm = ttk.Frame(self, padding=14)
+        frm.pack(fill="both", expand=True)
+        ttk.Label(frm, text="Cole os links (um por linha, ou no meio de texto). Padrões: "
+                            "ficheiro[001-100].zip, parte[a-e].rar", wraplength=600).pack(anchor="w")
+        self.text = tk.Text(frm, height=12, wrap="none", undo=True)
+        self.text.pack(fill="both", expand=True, pady=8)
+        try:
+            clip = app.clipboard_get()
+            if "://" in clip:
+                self.text.insert("1.0", clip)  # (links just copied: already here)
+        except tk.TclError:
+            pass
+        row = ttk.Frame(frm)
+        row.pack(fill="x")
+        ttk.Label(row, text="Pasta:").pack(side="left")
+        self.folder = tk.StringVar(value=app.settings.dest_dir)
+        ttk.Entry(row, textvariable=self.folder).pack(side="left", fill="x", expand=True, padx=6)
+        ttk.Button(row, text="...", width=3, command=self._choose).pack(side="left")
+        opts = ttk.Frame(frm)
+        opts.pack(fill="x", pady=(8, 0))
+        self.start = tk.BooleanVar(value=True)
+        ttk.Checkbutton(opts, text="Começar (respeitando a fila)", variable=self.start).pack(side="left")
+        from .manager import MAIN_QUEUE
+        self.queues = [(MAIN_QUEUE, "Principal")] + [(q["id"], q["name"]) for q in app.settings.queues]
+        self.queue = tk.StringVar(value="Principal")
+        if len(self.queues) > 1:
+            ttk.Label(opts, text="Fila:").pack(side="left", padx=(16, 4))
+            ttk.Combobox(opts, textvariable=self.queue, values=[n for _i, n in self.queues], state="readonly",
+                         width=16).pack(side="left")
+        self.info = tk.StringVar()
+        ttk.Label(frm, textvariable=self.info, style="Muted.TLabel").pack(anchor="w", pady=(8, 0))
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x", pady=(8, 0))
+        ttk.Button(btns, text="Cancelar", command=self.destroy).pack(side="right")
+        ttk.Button(btns, text="Adicionar", command=self._add).pack(side="right", padx=6)
+        self.text.bind("<<Modified>>", self._changed)
+        self._changed()
+        self.text.focus_set()
+
+    def _links(self):
+        from .batch import links_in
+        return links_in(self.text.get("1.0", "end"))
+
+    def _changed(self, _event=None) -> None:
+        self.text.edit_modified(False)
+        links, cut = self._links()
+        self.info.set(f"{len(links)} links" + (" (no máximo 5000 de cada vez)" if cut else "")
+                      if links else "Nenhum link encontrado ainda.")
+
+    def _choose(self) -> None:
+        path = filedialog.askdirectory(initialdir=self.folder.get(), parent=self)
+        if path:
+            self.folder.set(path)
+
+    def _add(self) -> None:
+        links, _cut = self._links()
+        if not links:
+            messagebox.showwarning("Vários links", "Não encontrei nenhum link (http://, https:// ou ftp://).",
+                                   parent=self)
+            return
+        app, s = self.app, self.app.settings
+        queue = next((i for i, n in self.queues if n == self.queue.get()), "main")
+        folder = self.folder.get().strip() or s.dest_dir
+        for url in links:
+            task = app.manager.add(url, folder, s.connections, start=False,
+                                   auto_folder=s.category_folders and folder == s.dest_dir)
+            task.queue_id = queue
+            if self.start.get():
+                task.status = Status.QUEUED  # (the queue starts them, a few at a time)
+        app.manager.tick()
+        app.status_var.set(f"{len(links)} links adicionados")
+        app._refresh(schedule=False)
         self.destroy()
 
 
@@ -1729,8 +1814,16 @@ class SettingsDialog(tk.Toplevel):
                       lambda: AfterDialog(app))
         elif section == "Velocidade":
             limit = f"{st.global_limit_kb} KB/s" if st.global_limit_kb else "sem limite"
-            self._head("Limites", first=True)
-            self._row(f"Velocidade máxima total: {limit}", "Alterar...", app._global_limit)
+            self._head("Modo de velocidade", first=True)
+            self.speed_mode = tk.StringVar(value=st.speed_mode)
+            for value, text in (("max", "Máxima (sem limite)"), ("normal", f"Normal ({limit})"),
+                                ("low", f"Baixa ({st.low_limit_kb} KB/s, até {st.low_connections} ligações por download)")):
+                ttk.Radiobutton(self.page, text=text, value=value, variable=self.speed_mode,
+                                command=lambda: (app._speed_mode(self.speed_mode.get()),
+                                                 self.after(200, self._fill))).pack(anchor="w", pady=2)
+            self._head("Limites")
+            self._row(f"Limite do modo Normal: {limit}", "Alterar...", app._global_limit)
+            self._row(f"Limite do modo Baixa: {st.low_limit_kb} KB/s", "Alterar...", app._low_mode_settings)
             self._row("Máximo de ligações por site", "Editar...", lambda: HostLimitsDialog(app))
             self._head("Horário")
             self._row("Agendador (começar, parar, desligar o PC)", "Abrir...", lambda: SchedulerDialog(app))
@@ -1984,6 +2077,8 @@ class App(tk.Tk):
         gear.add_cascade(label="Tema", menu=looks)
         gear.add_separator()
         gear.add_command(label="Adicionar URL...", accelerator="Ctrl+N", command=self.open_add_dialog)
+        gear.add_command(label="Adicionar vários links...", accelerator="Ctrl+Shift+N",
+                         command=lambda: BatchDialog(self))
         gear.add_command(label="Baixar vídeo (YouTube, Instagram...)...", command=self.open_video_dialog)
         gear.add_command(label="Capturar arquivos de um site...", command=lambda: GrabberDialog(self))
         gear.add_separator()
@@ -2001,12 +2096,21 @@ class App(tk.Tk):
             cols.add_checkbutton(label=title, variable=var, command=self._apply_columns,
                                  state="disabled" if key == "name" else "normal")
         gear.add_cascade(label="Colunas", menu=cols)
+        modes = tk.Menu(gear, tearoff=False)
+        self.mode_var = tk.StringVar(value=getattr(self.settings, "speed_mode", "max") or "max")
+        for value, text in (("max", "Máxima (sem limite)"), ("normal", "Normal (o limite das Configurações)"),
+                            ("low", "Baixa (para jogar ou ver vídeos)")):
+            modes.add_radiobutton(label=text, value=value, variable=self.mode_var,
+                                  command=lambda: self._speed_mode(self.mode_var.get()))
+        gear.add_cascade(label="Modo de velocidade", menu=modes)
+        self.menus.append(modes)
         gear.add_command(label="Limitador de velocidade...", command=self._global_limit)
         gear.add_command(label="Agendador...", command=lambda: SchedulerDialog(self))
         gear.add_command(label="Filas...", command=lambda: QueuesDialog(self))
         gear.add_command(label="Limites por site...", command=lambda: HostLimitsDialog(self))
         gear.add_separator()
         gear.add_command(label="Procurar atualizações...", command=self._check_updates)
+        gear.add_command(label="Exportar relatório (para pedir ajuda)...", command=self._export_report)
         gear.add_command(label="Como instalar a extensão do navegador", command=self._extension_help)
         gear.add_command(label="Sobre", command=lambda: messagebox.showinfo(
             "Sobre", "Flow Downloads — gerenciador de downloads gratuito\n"
@@ -2018,6 +2122,7 @@ class App(tk.Tk):
         gear.add_command(label="Sair", accelerator="Ctrl+Q", command=self.quit_all)
         self.menus += [gear, looks, dl, cols]
         self.bind_all("<Control-n>", lambda _e: self.open_add_dialog())
+        self.bind_all("<Control-N>", lambda _e: BatchDialog(self))  # (Ctrl+Shift+N)
         self.bind("<Control-comma>", lambda _e: self.open_settings())
         self.bind("<Control-w>", lambda _e: self.close_window())
         self.bind("<Control-q>", lambda _e: self.quit_all())
@@ -2112,6 +2217,13 @@ class App(tk.Tk):
         self.tree.bind("<Delete>", lambda _e: self._remove())
         self.tree.bind("<Button-3>", self._context_menu)
         self.tree.bind("<Button-2>", self._context_menu)
+        # Order of the queue: drag rows with the mouse, or Ctrl+arrows / Ctrl+Home / Ctrl+End
+        self.tree.bind("<ButtonPress-1>", self._drag_start, add="+")
+        self.tree.bind("<B1-Motion>", self._drag_motion, add="+")
+        self.tree.bind("<ButtonRelease-1>", self._drag_end, add="+")
+        for key, where in (("<Control-Up>", "up"), ("<Control-Down>", "down"),
+                           ("<Control-Home>", "top"), ("<Control-End>", "bottom")):
+            self.tree.bind(key, lambda _e, w=where: (self._reorder(w), "break")[1])
 
         self.ctx = tk.Menu(self, tearoff=False)
         self.ctx.add_command(label="Abrir", command=self._open_file)
@@ -2120,6 +2232,12 @@ class App(tk.Tk):
         self.ctx.add_command(label="Retomar", command=self._resume)
         self.ctx.add_command(label="Pausar", command=self._pause)
         self.ctx.add_command(label="Limitar velocidade...", command=self._task_limit)
+        order = tk.Menu(self.ctx, tearoff=False)
+        for text, where, keys in (("Para o topo", "top", "Ctrl+Home"), ("Subir", "up", "Ctrl+↑"),
+                                  ("Descer", "down", "Ctrl+↓"), ("Para o fim", "bottom", "Ctrl+End")):
+            order.add_command(label=text, accelerator=keys, command=lambda w=where: self._reorder(w))
+        self.ctx.add_cascade(label="Ordem na fila", menu=order)
+        self.menus.append(order)
         self.queue_menu = tk.Menu(self.ctx, tearoff=False)  # (filled when the menu opens)
         self.ctx.add_cascade(label="Mover para fila", menu=self.queue_menu)
         self.ctx.add_command(label="Copiar endereço", command=self._copy_url)
@@ -2467,14 +2585,33 @@ class App(tk.Tk):
             self.settings.save()
             self.status_var.set(f"Novos downloads: até {n} ligações")
 
+    def _speed_mode(self, mode: str) -> None:
+        if mode == "normal" and not self.settings.global_limit_kb:
+            self._global_limit()  # (Normal needs a limit: asked first)
+            if not self.settings.global_limit_kb:
+                mode = "max"
+        self.service.apply_speed_mode(mode)
+        self.mode_var.set(self.settings.speed_mode)
+        self.status_var.set({"max": "Velocidade máxima", "normal": f"Velocidade normal: {self.settings.global_limit_kb} KB/s",
+                             "low": f"Velocidade baixa: {self.settings.low_limit_kb} KB/s"}[self.settings.speed_mode])
+
+    def _low_mode_settings(self) -> None:
+        kb = simpledialog.askinteger("Velocidade baixa", "Limite do modo Baixa, em KB/s:",
+                                     initialvalue=self.settings.low_limit_kb, minvalue=1, parent=self)
+        if kb:
+            self.settings.low_limit_kb = kb
+            self.service.apply_speed_mode()
+
     def _global_limit(self) -> None:
         kb = simpledialog.askinteger(
             "Limitador de velocidade", "Velocidade máxima total em KB/s (0 = sem limite):",
             initialvalue=self.settings.global_limit_kb, minvalue=0, parent=self)
         if kb is not None:
             self.settings.global_limit_kb = kb
-            self.settings.save()
-            GLOBAL_LIMITER.rate = kb * 1024
+            # (a limit set: the Normal mode, which uses it; none: Máxima)
+            self.service.apply_speed_mode("normal" if kb else "max")
+            if hasattr(self, "mode_var"):
+                self.mode_var.set(self.settings.speed_mode)
             self.status_var.set("Limite removido" if kb == 0 else f"Limite total: {kb} KB/s")
 
     def _task_limit(self) -> None:
@@ -2668,6 +2805,24 @@ class App(tk.Tk):
             self.clipboard_append(tasks[0].url)
             self._last_clip = tasks[0].url
 
+    def _export_report(self) -> None:
+        """Everything useful to find a problem in one text file, to send when asking for help
+        (no links, passwords or cookies in it: see Service.report)."""
+        path = filedialog.asksaveasfilename(
+            parent=self, title="Guardar relatório", defaultextension=".txt",
+            initialfile=f"FlowDownloads-relatorio-{time.strftime('%Y%m%d-%H%M')}.txt",
+            initialdir=self.settings.dest_dir, filetypes=[("Texto", "*.txt")])
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(self.service.report())
+        except OSError as exc:
+            messagebox.showerror("Relatório", f"Não consegui guardar o relatório:\n{exc}", parent=self)
+            return
+        self.status_var.set(f"Relatório guardado: {path}")
+        open_path(os.path.dirname(path))
+
     def _copy_diagnostic(self) -> None:
         """What happened in the download, second by second, to paste in a message (no address
         or cookies in it: see DownloadTask.diagnostic)."""
@@ -2678,6 +2833,49 @@ class App(tk.Tk):
             self.clipboard_append(text)
             self._last_clip = text
             self.status_var.set("Diagnóstico copiado: cola-o numa mensagem")
+
+    def _reorder(self, where) -> None:
+        tasks = self._selected()
+        if tasks:
+            self.manager.reorder(tasks, where)
+            self._refresh(schedule=False)
+            self.tree.see(tasks[0].id)
+
+    def _drag_start(self, event) -> None:
+        self._drag = {"row": self.tree.identify_row(event.y), "y": event.y, "moving": False}
+
+    def _drag_motion(self, event) -> None:
+        d = getattr(self, "_drag", None)
+        if not d or not d["row"]:
+            return
+        if not d["moving"] and abs(event.y - d["y"]) > 6:
+            d["moving"] = True
+            self.tree.configure(cursor="sb_v_double_arrow")
+        if d["moving"]:
+            target = self.tree.identify_row(event.y)
+            if target:
+                self.tree.see(target)
+
+    def _drag_end(self, event) -> None:
+        d, self._drag = getattr(self, "_drag", None), None
+        if not d or not d["moving"]:
+            return
+        self.tree.configure(cursor="")
+        target = self.tree.identify_row(event.y)
+        tasks = self._selected()
+        if not tasks:
+            return
+        if not target:  # dropped under the last row: to the end
+            self.manager.reorder(tasks, "bottom")
+        elif target not in {t.id for t in tasks}:
+            after = event.y > self.tree.bbox(target)[1] + self.tree.bbox(target)[3] / 2 if self.tree.bbox(target) else False
+            dest = next(t for t in self.manager.tasks if t.id == target)
+            if after:  # (on the lower half of a row: just after it)
+                rest = [t for t in self.manager.tasks if t not in tasks]
+                i = rest.index(dest) + 1
+                dest = rest[i] if i < len(rest) else "bottom"
+            self.manager.reorder(tasks, dest)
+        self._refresh(schedule=False)
 
     def _fill_queue_menu(self) -> None:
         from .manager import MAIN_QUEUE
@@ -2942,6 +3140,8 @@ class App(tk.Tk):
                 self.manager.save()  # keep progress in the list file
         total_speed = 0.0
         active = 0
+        if self.mode_var.get() != getattr(self.settings, "speed_mode", "max"):
+            self.mode_var.set(self.settings.speed_mode)  # (changed from the icon by the clock)
         rules_now = repr(self.settings.categories)
         if rules_now != self._cat_rules:
             self._cat_rules, self._cat_cache = rules_now, {}
@@ -2998,7 +3198,10 @@ class App(tk.Tk):
 
         if schedule:
             if active:
-                limit = f" (limite {self.settings.global_limit_kb} KB/s)" if self.settings.global_limit_kb else ""
+                mode = getattr(self.settings, "speed_mode", "max")
+                limit = (f" (velocidade baixa: {self.settings.low_limit_kb} KB/s)" if mode == "low"
+                         else f" (limite {self.settings.global_limit_kb} KB/s)"
+                         if mode == "normal" and self.settings.global_limit_kb else "")
                 self.status_var.set(f"{active} download(s) ativo(s) — {format_size(total_speed)}/s{limit}")
             # Fast refresh only while something is downloading.
             self.after(REFRESH_MS if active else 1500, self._refresh)

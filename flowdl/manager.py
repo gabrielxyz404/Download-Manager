@@ -40,6 +40,7 @@ class DownloadManager:
         # Other queues (like other download managers' "queues"): id -> downloads at a time.
         # A download in a queue that no longer exists counts as the main queue's.
         self.queue_limits: dict[str, int] = {}
+        self.mode_connections: int | None = None  # "Baixa" speed mode: new downloads use at most this
         self.db_path = Path(db_path) if db_path else config_dir() / "downloads.json"
         self.tasks: list[DownloadTask] = []
         self._lock = threading.RLock()
@@ -194,6 +195,8 @@ class DownloadManager:
             limit = limit_for(self.host_limits, task.url)
             if limit:
                 task.connections = min(task.connections, limit)
+        if self.mode_connections:
+            task.connections = max(1, min(task.connections, self.mode_connections))
         if not start:
             task.status = Status.PAUSED
         with self._lock:
@@ -230,6 +233,35 @@ class DownloadManager:
                 except OSError:
                     pass
         self.save()
+
+    def reorder(self, tasks: list, where) -> None:
+        """Order of the queue (the list's order: the first waiting ones start first).
+        ``where``: "top", "up", "down", "bottom", or a download to put them just before
+        (dragging in the list). Several chosen ones move together, keeping their order."""
+        with self._lock:
+            moving = [t for t in self.tasks if t in tasks]
+            if not moving:
+                return
+            rest = [t for t in self.tasks if t not in moving]
+            first = self.tasks.index(moving[0])
+            last = self.tasks.index(moving[-1])
+            if where == "top":
+                at = 0
+            elif where == "bottom":
+                at = len(rest)
+            elif where == "up":
+                before = [t for t in self.tasks[:first] if t not in moving]
+                at = max(0, len(before) - 1)
+            elif where == "down":
+                after = [t for t in self.tasks[last + 1:] if t not in moving]
+                at = len(rest) - len(after) + (1 if after else 0)
+            elif where in rest:
+                at = rest.index(where)
+            else:
+                return
+            self.tasks = rest[:at] + moving + rest[at:]
+        self._signature = ()  # (saved at the next tick)
+        self.tick()
 
     def queue_of(self, task) -> str:
         q = getattr(task, "queue_id", MAIN_QUEUE)

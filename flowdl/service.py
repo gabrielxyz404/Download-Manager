@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections import deque
 import queue
 import secrets
 import socket
@@ -30,16 +31,28 @@ from .settings import Settings
 from .status import ACTIVE, Status
 
 SCHEDULER_CHECK_S = 30
+
+
+def _scrub(text: str) -> str:
+    """Addresses reduced to their site, and anything like a password, key or token removed."""
+    import re
+    text = re.sub(r"(?i)\b(https?|ftps?)://(?:[^\s/@]+@)?([^\s/:?#]+)[^\s]*", r"\1://\2/…", text)
+    return re.sub(r"(?i)(senha|password|token|key|cookie|authorization)\s*[=:]\s*\S+", r"\1=…", text)
 DEBUG = bool(os.environ.get("FLOWDL_DEBUG"))
 
 
+_RECENT: deque = deque(maxlen=300)  # the latest events, for "Exportar relatório" (memory only)
+
+
 def log(*args) -> None:
-    """Diagnostics, only when the FLOWDL_DEBUG environment variable is set. Goes to the
-    console, or to debug.log in the settings folder when there is no console (the .exe)."""
-    if not DEBUG:
-        return
+    """Diagnostics. The latest ones are always kept in memory (for the report); written out
+    only when the FLOWDL_DEBUG environment variable is set: to the console, or to debug.log in
+    the settings folder when there is no console (the .exe)."""
     import time
     line = f"[flowdl {os.getpid()} {time.strftime('%H:%M:%S')}] " + " ".join(str(a) for a in args)
+    _RECENT.append(line)
+    if not DEBUG:
+        return
     try:
         from .paths import FROZEN
         if sys.stderr is not None and not FROZEN:
@@ -85,7 +98,7 @@ class Service:
         self.scheduler = Scheduler(self.settings.scheduler)  # (the main queue's)
         self.apply_proxy()
         self.apply_queues()  # the other queues' (limits and schedules)
-        GLOBAL_LIMITER.rate = self.settings.global_limit_kb * 1024 if getattr(self.settings, "limit_on", True) else 0
+        self.apply_speed_mode(save=False)
         self.tray = None  # icon next to the Windows clock (see start_tray)
         self.port = port
         self.bridge: BrowserBridge | None = None
@@ -116,8 +129,25 @@ class Service:
         manager.keep_awake = getattr(self.settings, "keep_awake", True)
         manager.host_limits = dict(getattr(self.settings, "host_limits", {}) or {})
         manager.mark_internet = getattr(self.settings, "mark_internet", True)
+        manager.mode_connections = (getattr(self.settings, "low_connections", 2)
+                                    if getattr(self.settings, "speed_mode", "") == "low" else None)
         self.apply_category_settings()
         self.apply_queues()
+
+    def apply_speed_mode(self, mode: str | None = None, save: bool = True) -> None:
+        """Máxima (no limit), Normal (the limit in the settings) or Baixa (a low limit and few
+        connections, to play or watch videos meanwhile). Applies at once to running downloads."""
+        st = self.settings
+        if mode in ("max", "normal", "low"):
+            st.speed_mode = mode
+        mode = getattr(st, "speed_mode", "") or "max"
+        GLOBAL_LIMITER.rate = {"max": 0, "normal": st.global_limit_kb * 1024,
+                               "low": getattr(st, "low_limit_kb", 1024) * 1024}.get(mode, 0)
+        st.limit_on = GLOBAL_LIMITER.rate > 0  # (older versions' switch)
+        if self._manager is not None:
+            self._manager.mode_connections = getattr(st, "low_connections", 2) if mode == "low" else None
+        if save:
+            st.save()
 
     def apply_proxy(self) -> None:
         """The proxy chosen in the settings (or the system's), for every new connection."""
@@ -563,7 +593,9 @@ class Service:
         tasks = self._manager.tasks if self._manager is not None else []
         return {"running": any(t.is_running() or t.status == Status.QUEUED for t in tasks),
                 "paused": any(t.status in (Status.PAUSED, Status.ERROR) for t in tasks),
-                "limit_kb": self.settings.global_limit_kb, "limit_on": GLOBAL_LIMITER.rate > 0}
+                "limit_kb": self.settings.global_limit_kb, "limit_on": GLOBAL_LIMITER.rate > 0,
+                "mode": getattr(self.settings, "speed_mode", "max"),
+                "low_kb": getattr(self.settings, "low_limit_kb", 1024)}
 
     def tray_action(self, action: str) -> str | None:
         """What the tray menu asked. Returns "show" / "quit" for the caller (window or not)."""
@@ -573,10 +605,10 @@ class Service:
             self.manager.pause_all()
         elif action == "resume_all":
             self.manager.resume_all()
-        elif action == "limit" and self.settings.global_limit_kb:
-            self.settings.limit_on = GLOBAL_LIMITER.rate == 0
-            GLOBAL_LIMITER.rate = self.settings.global_limit_kb * 1024 if self.settings.limit_on else 0
-            self.settings.save()
+        elif action == "limit" and self.settings.global_limit_kb:  # (on / off: Normal <-> Máxima)
+            self.apply_speed_mode("max" if GLOBAL_LIMITER.rate > 0 else "normal")
+        elif action in ("mode_max", "mode_normal", "mode_low"):
+            self.apply_speed_mode(action[5:])
         return None
 
     def tray_notify_done(self, task) -> None:
@@ -618,9 +650,42 @@ class Service:
             self.events.put(("tick", None))
         threading.Thread(target=work, name="after", daemon=True).start()
 
+    def report(self) -> str:
+        """Everything useful to find a problem, in one text ("Exportar relatório"): versions,
+        the main settings, every download's state, the diagnostic of the ones that failed and
+        the latest events. Never a link (only the site's name), a password or a cookie."""
+        import platform
+        from . import __version__
+        from .engine import host_of
+        st = self.settings
+        lines = [f"Flow Downloads {__version__} - relatório ({time.strftime('%Y-%m-%d %H:%M')})",
+                 f"Sistema: {platform.platform()} · Python {platform.python_version()}", "",
+                 "Configurações:"]
+        for key in ("connections", "max_active", "speed_mode", "global_limit_kb", "low_limit_kb", "browser_list",
+                    "confirm_browser", "category_folders", "keep_awake", "proxy_mode", "auto_resume"):
+            lines.append(f"  {key}: {getattr(st, key, '')}")
+        lines.append(f"  filas: {1 + len(getattr(st, 'queues', []) or [])}")
+        tasks = list(self._manager.tasks) if self._manager is not None else []
+        lines += ["", f"Downloads ({len(tasks)}):"]
+        for t in tasks:
+            size = getattr(t, "size", None)
+            lines.append(f"  [{t.status}] {getattr(t, 'kind', 'http')} {host_of(t.url)} "
+                         f"{getattr(t, 'filename', '') or ''} {getattr(t, 'downloaded', 0)}/{size or '?'}"
+                         + (f" erro: {t.error}" if getattr(t, "error", None) else ""))
+        failed = [t for t in tasks if t.status == Status.ERROR or getattr(t, "error", None)][-10:]
+        for t in failed:
+            diag = getattr(t, "diagnostic", None)
+            if callable(diag):
+                lines += ["", "-" * 60, diag()]
+        lines += ["", "Últimos eventos:"] + [f"  {e}" for e in list(_RECENT)[-200:]]
+        text = "\n".join(lines)
+        return _scrub(text)
+
     def on_tick(self, task=None) -> str | None:
         """A download stopped: start the next ones; if it was the last one to finish,
         return the 'when all downloads finish' action ("countdown" / "quit")."""
+        if task is not None and task.status == Status.ERROR:
+            log("download failed", getattr(task, "filename", ""), getattr(task, "error", ""))
         self.manager.tick()
         self.after_download(task)
         self.tray_notify_done(task)

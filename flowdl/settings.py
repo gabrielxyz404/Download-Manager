@@ -93,6 +93,11 @@ class Settings:
         # Other queues, each with its own limit and schedule:
         # [{"id": "q1", "name": "Noturna", "max_active": 2, "scheduler": {...}}]
         self.queues: list = []
+        # Speed modes (like other download managers' traffic modes): "max" (no limit), "normal"
+        # (global_limit_kb) and "low" (low_limit_kb, few connections: to play or watch videos)
+        self.speed_mode = ""
+        self.low_limit_kb = 1024
+        self.low_connections = 2
         # Proxy (see proxy.py): "system" (Windows settings), "none", "http" or "socks5"
         self.proxy_mode = "system"
         self.proxy_host = ""
@@ -158,6 +163,10 @@ class Settings:
         self.max_active = max(1, min(20, int(self.max_active)))
         self.global_limit_kb = max(0, int(self.global_limit_kb))
         self.queues = clean_queues(self.queues)
+        if self.speed_mode not in ("max", "normal", "low"):  # (older versions: from the limit switch)
+            self.speed_mode = "normal" if self.limit_on and self.global_limit_kb else "max"
+        self.low_limit_kb = max(1, int(self.low_limit_kb))
+        self.low_connections = max(1, min(32, int(self.low_connections)))
         if self.proxy_mode not in ("system", "none", "http", "socks5"):
             self.proxy_mode = "system"
         self.proxy_port = self.proxy_port if 0 < self.proxy_port < 65536 else 0

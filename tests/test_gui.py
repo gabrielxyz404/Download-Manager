@@ -361,6 +361,66 @@ class GuiTests(unittest.TestCase):
         self.assertFalse(app.tree.exists(t.id))
         self.assertEqual(len(app.tree.get_children()), 4)
 
+    def test_queue_order_menu_keys_and_drag(self):
+        app = self.open_app()
+        for i in range(4):
+            app.add_download(self.base + f"/ordem{i}.bin", self.dl, 2, start=False)
+        tasks = list(self.svc.manager.tasks)
+        names = lambda: [app.tree.item(i)["values"][0] for i in app.tree.get_children()]
+        app._refresh(schedule=False)
+        self.select(tasks[3])
+        app._reorder("top")
+        self.assertTrue(str(names()[0]).endswith("ordem3.bin"), names())
+        self.select(tasks[0])
+        app.tree.focus_force()
+        app.update()
+        app.tree.event_generate("<Control-Down>")
+        pump(app, 0.2)
+        self.assertEqual(self.svc.manager.tasks.index(tasks[0]), 2)
+        # drag the first row below the last one
+        app.update()
+        first = app.tree.get_children()[0]
+        last = app.tree.get_children()[-1]
+        self.select(next(t for t in tasks if t.id == first))
+        y0 = app.tree.bbox(first)[1] + 2
+        bx = app.tree.bbox(last)
+        app._drag_start(type("E", (), {"y": y0})())
+        app._drag_motion(type("E", (), {"y": y0 + 20})())
+        app._drag_end(type("E", (), {"y": bx[1] + bx[3] - 2})())
+        self.assertEqual(app.tree.get_children()[-1], first)
+
+    def test_several_links_window(self):
+        app = self.open_app()
+        dlg = self.gui.BatchDialog(app)
+        dlg.text.delete("1.0", "end")
+        dlg.text.insert("1.0", f"lista:\n{self.base}/lote[1-3].bin\n{self.base}/outro.bin")
+        dlg._changed()
+        self.assertIn("4 links", dlg.info.get())
+        dlg.start.set(False)
+        dlg._add()
+        names = sorted(t.filename or t.url.rsplit("/", 1)[-1] for t in self.svc.manager.tasks)
+        self.assertEqual(names, ["lote1.bin", "lote2.bin", "lote3.bin", "outro.bin"])
+
+    def test_speed_mode_menu_and_report(self):
+        from flowdl.limiter import GLOBAL_LIMITER
+        app = self.open_app()
+        try:
+            self.svc.settings.low_limit_kb = 200
+            app._speed_mode("low")
+            self.assertEqual(GLOBAL_LIMITER.rate, 200 * 1024)
+            self.assertEqual(app.mode_var.get(), "low")
+            self.svc.tray_action("mode_max")  # (from the icon by the clock)
+            app._refresh(schedule=False)
+            self.assertEqual(app.mode_var.get(), "max")
+            report = os.path.join(self.dl, "relatorio.txt")
+            os.makedirs(self.dl, exist_ok=True)
+            with mock.patch.object(self.gui.filedialog, "asksaveasfilename", return_value=report), \
+                    mock.patch.object(self.gui, "open_path"):
+                app._export_report()
+            self.assertIn("Flow Downloads", read_text(report))
+        finally:
+            self.svc.apply_speed_mode("max")
+
     def test_connections_per_download_setting(self):
         """Configurações -> Downloads: the maximum for new downloads (before, only the "+"
         window had it), and the "+" window starts from it."""

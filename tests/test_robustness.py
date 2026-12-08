@@ -226,7 +226,8 @@ class OtherDamagedInputTests(TmpConfig):
             self.assertIsNone(update)
             self.assertTrue(message)
         import http.client
-        with mock.patch.object(updater.urllib.request, "urlopen", side_effect=http.client.BadStatusLine("x")):
+        from flowdl import net
+        with mock.patch.object(net.Connection, "get", side_effect=http.client.BadStatusLine("x")):
             self.assertIsNone(updater.check("0.9.0")[0])
 
 

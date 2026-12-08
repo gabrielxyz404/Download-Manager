@@ -10,7 +10,9 @@ import threading
 import time
 
 SHOW, PAUSE_ALL, RESUME_ALL, LIMIT, QUIT = 1, 2, 3, 4, 9
-ACTIONS = {SHOW: "show", PAUSE_ALL: "pause_all", RESUME_ALL: "resume_all", LIMIT: "limit", QUIT: "quit"}
+MODE_MAX, MODE_NORMAL, MODE_LOW = 5, 6, 7
+ACTIONS = {SHOW: "show", PAUSE_ALL: "pause_all", RESUME_ALL: "resume_all", LIMIT: "limit", QUIT: "quit",
+           MODE_MAX: "mode_max", MODE_NORMAL: "mode_normal", MODE_LOW: "mode_low"}
 
 WM_DESTROY, WM_CLOSE, WM_COMMAND, WM_APP = 0x0002, 0x0010, 0x0111, 0x8000
 WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_RBUTTONUP = 0x0202, 0x0203, 0x0205
@@ -201,12 +203,15 @@ class Tray:
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, MF_STRING | (0 if state.get("running") else MF_GRAYED), PAUSE_ALL, "Pausar tudo")
         user32.AppendMenuW(menu, MF_STRING | (0 if state.get("paused") else MF_GRAYED), RESUME_ALL, "Retomar tudo")
-        kb = state.get("limit_kb", 0)
-        if kb:
-            user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if state.get("limit_on") else 0), LIMIT,
-                               f"Limitar velocidade ({kb} KB/s)")
-        else:
-            user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, LIMIT, "Limitar velocidade (defina em ⚙ Configurações)")
+        # Speed modes: one click (to play or watch videos while downloading)
+        kb, mode = state.get("limit_kb", 0), state.get("mode", "max")
+        user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if mode == "max" else 0), MODE_MAX, "Velocidade máxima")
+        user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if mode == "normal" else 0) | (0 if kb else MF_GRAYED),
+                           MODE_NORMAL, f"Velocidade normal ({kb} KB/s)" if kb
+                           else "Velocidade normal (defina o limite em ⚙ Configurações)")
+        user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if mode == "low" else 0), MODE_LOW,
+                           f"Velocidade baixa ({state.get('low_kb', 1024)} KB/s: para jogar ou ver vídeos)")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, MF_STRING, QUIT, "Sair")
         pt = wintypes.POINT()
