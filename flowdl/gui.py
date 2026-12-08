@@ -153,9 +153,14 @@ class AddDialog(tk.Toplevel):
         ttk.Entry(frm, textvariable=self.checksum).grid(row=6, column=1, columnspan=2, sticky="ew")
         ttk.Label(frm, text="(MD5, SHA-1, SHA-256 ou SHA-512 do site: confirma que o ficheiro chegou perfeito)",
                   foreground=app.colors["muted"]).grid(row=7, column=1, sticky="w")
+        ttk.Label(frm, text="Outros servidores (opcional):").grid(row=8, column=0, sticky="w", pady=3)
+        self.mirrors = tk.StringVar()
+        ttk.Entry(frm, textvariable=self.mirrors).grid(row=8, column=1, columnspan=2, sticky="ew")
+        ttk.Label(frm, text="(endereços do mesmo ficheiro noutros servidores, separados por espaços: "
+                            "baixa de todos ao mesmo tempo)", foreground=app.colors["muted"]).grid(row=9, column=1, sticky="w")
 
         btns = ttk.Frame(frm)
-        btns.grid(row=8, column=0, columnspan=3, sticky="e", pady=(12, 0))
+        btns.grid(row=10, column=0, columnspan=3, sticky="e", pady=(12, 0))
         ttk.Button(btns, text="Baixar agora", command=lambda: self._ok(True)).pack(side="left", padx=4)
         ttk.Button(btns, text="Baixar depois", command=lambda: self._ok(False)).pack(side="left", padx=4)
         ttk.Button(btns, text="Cancelar", command=self.destroy).pack(side="left", padx=4)
@@ -220,7 +225,9 @@ class AddDialog(tk.Toplevel):
                                      cookies=self.cookies, final_url=self.final_url if same_link else None,
                                      auto_folder=bool(self.auto.get()),
                                      page=(self.headers or {}).get("Referer", ""), now=bool(self.rid),
-                                     post=(self.item or {}).get("post") if same_link else None)
+                                     post=(self.item or {}).get("post") if same_link else None,
+                                     mirrors=[m for m in self.mirrors.get().split()
+                                              if m.startswith(("http://", "https://")) and m != url][:8])
         from .after import algo_for, clean_hash
         wanted = clean_hash(self.checksum.get())
         if wanted and algo_for(wanted):
@@ -1413,6 +1420,18 @@ def error_hint(error: str) -> str:
     return "clique em Tentar de novo; se repetir, atualize o link"
 
 
+def find_player() -> str | None:
+    """VLC, if installed (it plays almost everything, and reads while the file downloads)."""
+    import shutil
+    found = shutil.which("vlc")
+    if found:
+        return found
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
+        if base and os.path.isfile(os.path.join(base, "VideoLAN", "VLC", "vlc.exe")):
+            return os.path.join(base, "VideoLAN", "VLC", "vlc.exe")
+    return None
+
+
 def zip_summary(t) -> str:
     """A ZIP's contents in a line or three: known before the end of the download (its end is
     asked for first), or read from the finished file (once)."""
@@ -1549,6 +1568,8 @@ class DetailsPanel(ttk.Frame):
                 conns += f" · servidor aceita {t.server_limit}"
             elif getattr(t, "connection_note", ""):
                 conns += f" · {t.connection_note}"
+            if getattr(t, "mirrors", None):
+                conns += f" · {1 + len(t.mirrors)} servidores"
             limit = f" (limite {format_size(t.speed_limit)}/s)" if t.speed_limit else ""
             peak = f" (máx {format_size(t.peak_speed)}/s)" if getattr(t, "peak_speed", 0) and not limit else ""
             rows = [("Baixado", got), ("Velocidade", f"{format_size(t.speed)}/s{limit}{peak}"),
@@ -2228,6 +2249,7 @@ class App(tk.Tk):
         self.ctx = tk.Menu(self, tearoff=False)
         self.ctx.add_command(label="Abrir", command=self._open_file)
         self.ctx.add_command(label="Abrir pasta", command=self._open_folder)
+        self.ctx.add_command(label="▶ Ver enquanto baixa", command=self._watch)
         self.ctx.add_separator()
         self.ctx.add_command(label="Retomar", command=self._resume)
         self.ctx.add_command(label="Pausar", command=self._pause)
@@ -2514,13 +2536,14 @@ class App(tk.Tk):
 
     # ---------------------------------------------------------------- actions
     def add_download(self, url, folder, conns, start=True, filename=None, headers=None,
-                     cookies=None, final_url=None, auto_folder=False, page="", now=False, post=None):
+                     cookies=None, final_url=None, auto_folder=False, page="", now=False, post=None,
+                     mirrors=None):
         self.settings.dest_dir = folder or self.settings.dest_dir
         self.settings.connections = conns
         self.settings.save()
         task = self.manager.add(url, folder, conns, start=start, filename=filename, headers=headers,
                                 cookies=cookies, final_url=final_url, auto_folder=auto_folder, page=page,
-                                now=now, post=post)
+                                now=now, post=post, mirrors=mirrors)
         self._last_clip = url
         self.status_var.set(f"Adicionado: {filename or url}")
         self._refresh(schedule=False)
@@ -2804,6 +2827,43 @@ class App(tk.Tk):
             self.clipboard_clear()
             self.clipboard_append(tasks[0].url)
             self._last_clip = tasks[0].url
+
+    def _watch(self) -> None:
+        """A video / song still downloading: watch it now. The download goes on in order from
+        the start (and gets the file's end early: many videos keep their index there), and a
+        player reads it from the app as the bytes arrive (VLC if installed, else the browser)."""
+        tasks = self._selected()
+        if not tasks:
+            return
+        t = tasks[0]
+        if t.status == Status.COMPLETED:
+            self._open_file()
+            return
+        if getattr(t, "kind", "") in ("video", "ftp") or not hasattr(t, "available_from"):
+            self.status_var.set("Ver enquanto baixa: só para downloads normais (não vídeos do YouTube nem FTP).")
+            return
+        url = self.service.play_url(t)
+        if url is None:
+            messagebox.showinfo("Ver enquanto baixa", "Ligue a integração com o navegador (Configurações → "
+                                "Navegador): o leitor lê o vídeo da app por esse canal.", parent=self)
+            return
+        t.sequential = True  # (from now on the pieces come in order)
+        if not t.is_running():
+            if t.status in (Status.PAUSED, Status.ERROR):
+                self.manager.resume(t)
+            if t.status == Status.QUEUED:
+                t.start()
+        player = find_player()
+        try:
+            if player:
+                subprocess.Popen([player, url], close_fds=True)
+            else:
+                import webbrowser
+                webbrowser.open(url)
+        except OSError as exc:
+            messagebox.showerror("Ver enquanto baixa", f"Não consegui abrir o leitor:\n{exc}", parent=self)
+            return
+        self.status_var.set("A abrir no " + ("VLC" if player else "navegador") + ": começa assim que houver dados")
 
     def _export_report(self) -> None:
         """Everything useful to find a problem in one text file, to send when asking for help

@@ -421,6 +421,33 @@ class GuiTests(unittest.TestCase):
         finally:
             self.svc.apply_speed_mode("max")
 
+    def test_add_with_mirrors_and_watch_while_downloading(self):
+        app = self.open_app()
+        dlg = self.gui.AddDialog(app, self.base + "/filme.mp4")
+        dlg.mirrors.set(f"{self.base}/espelho.mp4 nada javascript:x")
+        dlg._ok(False)
+        task = self.svc.manager.tasks[0]
+        self.assertEqual(task.mirrors, [f"{self.base}/espelho.mp4"])
+        self.select(task)
+        opened = []
+        with mock.patch.object(self.gui, "find_player", return_value=None), \
+                mock.patch("webbrowser.open", side_effect=opened.append), \
+                mock.patch.object(self.gui.messagebox, "showinfo") as info:
+            app._watch()  # (browser integration off: says how to turn it on)
+            info.assert_called_once()
+            app.bridge_var.set(True)
+            app._toggle_bridge()
+            try:
+                app._watch()
+            finally:
+                app.bridge_var.set(False)
+                app._toggle_bridge()
+        self.assertTrue(task.sequential)
+        self.assertEqual(len(opened), 1)
+        self.assertIn("/play/", opened[0])
+        self.assertTrue(opened[0].endswith("filme.mp4"))
+        task.pause()
+
     def test_connections_per_download_setting(self):
         """Configurações -> Downloads: the maximum for new downloads (before, only the "+"
         window had it), and the "+" window starts from it."""

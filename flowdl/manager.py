@@ -140,7 +140,7 @@ class DownloadManager:
             headers: dict | None = None, cookies: dict | None = None,
             final_url: str | None = None, auto_folder: bool = False,
             page: str = "", expect: dict | None = None, now: bool = False,
-            post: dict | None = None) -> DownloadTask:
+            post: dict | None = None, mirrors: list | None = None) -> DownloadTask:
         """``auto_folder``: ``dest_dir`` is only the base; the category folder inside it is
         chosen once the real file name is known."""
         if url.strip().lower().startswith(("ftp://", "ftps://")):
@@ -155,6 +155,7 @@ class DownloadManager:
                             headers=headers, cookies=cookies, final_url=final_url)
         task.expect = expect  # what the browser received: the app must get the same file
         task.post = post  # (a form's POST, repeated by the app: see DownloadTask.post)
+        task.mirrors = list(mirrors or [])  # (the same file on other servers)
         if auto_folder and self.folder_rules is not None:
             from .categories import folder_for
             base, rules = task.dest_dir, self.folder_rules

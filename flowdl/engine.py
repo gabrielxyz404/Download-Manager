@@ -47,6 +47,9 @@ MB = 1024 * 1024
 # only when the server names its versions - ETag / Last-Modified; many do not.)
 SEAM_BYTES = 64
 ZIP_TAIL = 1024 * 1024  # a ZIP's last bytes, asked for first (its table of contents is there)
+MIRROR_SAMPLE = 64 * 1024  # a mirror's first bytes, compared with the main server's
+MEDIA_TAIL = 4 * 1024 * 1024  # a video's end, asked for early when it is watched while downloading
+MEDIA_LIKE = (".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".mp3", ".m4a", ".flac", ".ogg", ".wav", ".ts")
 ZIP_LIKE = (".zip", ".jar", ".apk", ".docx", ".xlsx", ".pptx", ".epub", ".odt", ".ods", ".cbz", ".nupkg", ".whl")
 CHUNK_SIZE = 256 * 1024
 MIN_CHUNK = 64 * 1024      # each connection reads pieces of ~0.25 s of data...
@@ -143,6 +146,11 @@ def _retry_in_use(fn, tries: int = 20):
 def _disk(exc: OSError, path: str) -> DiskProblem:
     from .system import disk_message
     return DiskProblem(disk_message(exc, os.path.dirname(os.path.abspath(path)) or path))
+
+
+class _BadMirror(Exception):
+    """An extra server (mirror) answered something else than the file: it is dropped and its
+    connection goes on with the main address."""
 
 
 class FileChanged(Exception):
@@ -471,6 +479,14 @@ class DownloadTask:
         self.seams_checked = 0  # joins verified against the bytes already stored (see _check_seam)
         self._zip_tail = None
         self.zip_listing: dict | None = None  # a ZIP's contents, known before the end (see zipindex)
+        # "Ver enquanto baixa": pieces in order from the start (and the end early), so a player
+        # can start at once (see mirror.serve_play)
+        self.sequential = False
+        self.play_token: str | None = None
+        # Other addresses of the same file (mirrors): connections are spread over them all.
+        # Checked first (same size, ranges); one that answers wrongly is dropped.
+        self.mirrors: list[str] = []
+        self._mirror_turn = 0
         # Diagnostic ("Copiar diagnóstico"): what happened, second by second, in the last run.
         self.requests = 0  # range requests sent (this run)
         self._diag: deque = deque(maxlen=900)  # one row per second (the last 15 min)
@@ -629,6 +645,8 @@ class DownloadTask:
                                           "origin": self.post.get("origin") or ""})
             if self.post and self.status != Status.COMPLETED else None,
             "post_direct": self._post_direct,
+            "sequential": self.sequential,
+            "mirrors": list(self.mirrors),
             "secret": vault.protect_cached(self._secret) if self._secret else None,
         }
 
@@ -665,6 +683,8 @@ class DownloadTask:
             except ValueError:
                 t.post = None
         t._post_direct = bool(d.get("post_direct")) and t.post is not None
+        t.sequential = d.get("sequential") is True
+        t.mirrors = [u for u in d.get("mirrors") or [] if isinstance(u, str) and u.startswith(("http://", "https://"))][:8]
         t.first_byte_after = d.get("first_byte_after")
         t.after_ran = d.get("status") == Status.COMPLETED  # never again for an old download
         status = d.get("status", Status.PAUSED)
@@ -824,6 +844,69 @@ class DownloadTask:
         if self.zip_listing:
             self._event(f"ZIP: {self.zip_listing['count']} ficheiros (conteúdo lido antes do fim)")
 
+    def _check_mirrors(self) -> None:
+        """Keep only the mirrors that have the very same file (size) and allow pieces."""
+        if not self.mirrors or not self.size or not self.resumable:
+            self.mirrors = [] if not self.resumable else self.mirrors
+            return
+        good: list = []
+        sample_end = min(self.size, MIRROR_SAMPLE) - 1
+
+        def sample(url, headers):
+            conn = net.Connection(TIMEOUT)
+            try:
+                resp = conn.get(url, headers, 0, sample_end, cookies=self.cookies if url == self._current_url() else None)
+                if resp.status != 206:
+                    return None
+                return resp.read(sample_end + 1)
+            finally:
+                conn.close()
+        try:
+            reference = sample(self._current_url(), self._headers_for(self._current_url()))
+        except Exception:  # noqa: BLE001
+            reference = None
+        if not reference:
+            self.mirrors = []
+            return
+
+        def one(url):
+            # The same size, pieces allowed, and the same first bytes as the main server (a
+            # mirror with another build of the file must never be mixed in).
+            try:
+                plain = {k: v for k, v in self.headers.items() if k.lower() not in net.SENSITIVE}
+                info = probe(url, plain)
+                if info["size"] != self.size or not info["resumable"]:
+                    self._event(f"espelho {host_of(url)}: outro ficheiro ou sem partes - ignorado")
+                elif sample(url, _headers(plain)) != reference:
+                    self._event(f"espelho {host_of(url)}: os bytes não conferem com o principal - ignorado")
+                else:
+                    good.append(url)
+            except Exception as exc:  # noqa: BLE001
+                self._event(f"espelho {host_of(url)}: não respondeu ({type(exc).__name__}) - ignorado")
+        threads = [threading.Thread(target=one, args=(u,), daemon=True) for u in self.mirrors[:8]]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(TIMEOUT)
+        self.mirrors = [u for u in self.mirrors if u in good]
+        if self.mirrors:
+            self._event(f"{1 + len(self.mirrors)} servidores para este ficheiro")
+
+    def _next_source(self) -> str | None:
+        """The address for a new connection: the main one and the mirrors in turn."""
+        mirrors = list(self.mirrors)
+        if not mirrors:
+            return None
+        self._mirror_turn += 1
+        i = self._mirror_turn % (1 + len(mirrors))
+        return None if i == 0 else mirrors[i - 1]
+
+    def _drop_mirror(self, url: str, why: str) -> None:
+        with self._lock:
+            if url in self.mirrors:
+                self.mirrors.remove(url)
+                self._event(f"espelho {host_of(url)} retirado: {why}")
+
     def _stored_before(self, seg: "Segment") -> int:
         """How many bytes right before ``seg.pos`` are already stored (at most SEAM_BYTES):
         its own piece, or the piece before it if that one is complete."""
@@ -838,7 +921,7 @@ class DownloadTask:
             return min(SEAM_BYTES, prev.end - prev.start + 1)
         return 0
 
-    def _check_seam(self, resp, at: int, n: int) -> None:
+    def _check_seam(self, resp, at: int, n: int, mirror: bool = False) -> None:
         """The first ``n`` bytes of this answer are ones we already stored at ``at``: they must
         be the same, or the file changed on the server - then start over with the new version
         instead of joining two versions into one file."""
@@ -854,6 +937,8 @@ class DownloadTask:
             self._fh.seek(at)
             have = self._fh.read(n)
         self.seams_checked += 1
+        if have != got and mirror:
+            raise _BadMirror("os bytes não conferem com o servidor principal")
         if have != got:
             self._event(f"junção aos {at // MB} MB: os bytes não conferem - o ficheiro mudou no servidor")
             self._file_changed = True
@@ -1027,6 +1112,7 @@ class DownloadTask:
                     except OSError:
                         pass  # the real error (no room, no folder) is reported when writing
             self.filename = os.path.basename(self.path)
+        self._check_mirrors()
         if self._load_state() and self.size == info["size"]:
             conn.close()  # we already have these bytes
             return
@@ -1257,6 +1343,7 @@ class DownloadTask:
                     turn[0] += 1
                 w = _Worker(seg, conn, resp)
                 w.rescuer = rescuer
+                w.source = None if resp is not None else self._next_source()  # (a mirror, or the main address)
                 with self._lock:
                     self._active_workers += 1
                     self._workers.append(w)
@@ -1429,7 +1516,8 @@ class DownloadTask:
                     self.connection_note = "sem ligação ao servidor: a tentar de novo"
                 self._target = target  # connections above this leave when they get the chance
                 self._diag_row(now, target)
-                if self._zip_tail is not None and self.zip_listing is None and self._zip_tail.remaining == 0:
+                if (self._zip_tail is not None and self.zip_listing is None and self._zip_tail.remaining == 0
+                        and (self.filename or "").lower().endswith(ZIP_LIKE)):
                     self._read_zip_listing()
                 if not self._stop.is_set():
                     self._replace_slow_connections(now, target)
@@ -1490,7 +1578,7 @@ class DownloadTask:
 
     def _create_segments(self, first_len: int = 0) -> None:
         n = max(1, min(self.connections, self.size // MIN_SPLIT_SIZE or 1))
-        if self.mirror:
+        if self.mirror or self.sequential:
             # Shown in the browser's list, which can only receive the file from its start:
             # one piece, and new connections take the work right after the others
             # (_split_largest), so the browser's progress keeps up with the app's.
@@ -1519,10 +1607,16 @@ class DownloadTask:
         # A ZIP (and .jar/.apk/.docx...): its table of contents is at the END of the file. Ask
         # for the last bytes first, so the contents can be shown while the rest arrives.
         self._zip_tail = None
-        if (not self.mirror and len(segments) >= 2 and self.size >= 4 * ZIP_TAIL
-                and (self.filename or "").lower().endswith(ZIP_LIKE)):
+        name = (self.filename or "").lower()
+        tail_size = ZIP_TAIL
+        if self.sequential and name.endswith(MEDIA_LIKE) and self.size >= 8 * MEDIA_TAIL:
+            # Watched while it downloads: a video's index (MP4 "moov") is often at its END -
+            # the player asks for it first. The same priority piece as a ZIP's end.
+            tail_size = MEDIA_TAIL
+        if (((not self.mirror and len(segments) >= 2 and name.endswith(ZIP_LIKE)) or tail_size == MEDIA_TAIL)
+                and self.size >= 4 * tail_size):
             last = segments[-1]
-            tail_start = self.size - ZIP_TAIL
+            tail_start = self.size - tail_size
             if last.start < tail_start:
                 last.end = tail_start - 1
                 tail = Segment(tail_start, self.size - 1)
@@ -1544,7 +1638,7 @@ class DownloadTask:
                 # The server stopped every connection: splitting work now would only cut
                 # requests and open new connections (what such servers punish). Wait.
                 return None
-            if self.mirror and not self._few_requests:
+            if (self.mirror or self.sequential) and not self._few_requests:
                 head = self._split_near_start()
                 if head is not None:
                     return head
@@ -1781,6 +1875,8 @@ class DownloadTask:
         conn = w.conn = w.conn or net.Connection(TIMEOUT)
         resp = w.resp
         seg = w.seg
+        source = None  # (a mirror this connection asks, or None: the main address)
+        mirror_errors = 0
         if resp is None:
             self._settle()  # (a server that stopped us before: see _settle)
         try:
@@ -1806,7 +1902,7 @@ class DownloadTask:
                             size = w.request_size()
                             # (a new connection: the others' speed as a first guess)
                             est = w.speed() or self.speed / max(1, self._active_workers)
-                            if self.mirror and est > 0:
+                            if (self.mirror or self.sequential) and est > 0:
                                 # Browser-list downloads: short requests, so the next
                                 # connection can take the work right after this one (a long
                                 # request cannot be split and pushes it far from the start).
@@ -1826,10 +1922,15 @@ class DownloadTask:
                             req_end = min(seg.end, seg.pos + size - 1)
                             with seg.lock:
                                 seg.inflight_end = req_end
-                            req_url = self._current_url()
+                            source = getattr(w, "source", None)
+                            if source is not None and source not in self.mirrors:
+                                source = w.source = None  # (dropped meanwhile)
+                            req_url = source or self._current_url()
                             hdrs = self._headers_for(req_url)
-                            if self.validator:
-                                hdrs["If-Range"] = self.validator  # only bytes of the same version
+                            if self.validator and source is None:
+                                # only bytes of the same version (a mirror's dates differ: there the
+                                # size and the joins check it - see _check_seam)
+                                hdrs["If-Range"] = self.validator
                             w.answering = False
                             sent = w.last_data = time.monotonic()  # waiting for the answer starts now
                             self.requests += 1
@@ -1844,6 +1945,8 @@ class DownloadTask:
                             if not self._accepted_any:
                                 self._accepted_any = True
                                 self._wake.set()  # the others may start now
+                            if resp.status != 206 and source is not None:
+                                raise _BadMirror("não envia partes")
                             if resp.status != 206:
                                 if self.validator:
                                     # If-Range said no: the file on the server is a new version
@@ -1855,13 +1958,15 @@ class DownloadTask:
                             # without If-Range support, would mix bytes from both silently.
                             m = re.match(r"\s*bytes\s+(\d+)-(\d+)/(\d+|\*)", resp.headers.get("Content-Range", ""))
                             if m and m.group(3) != "*" and self.size and int(m.group(3)) != self.size:
+                                if source is not None:
+                                    raise _BadMirror("tem outro tamanho")
                                 self._file_changed = True
                                 raise FileChanged()
                             if not m or int(m.group(1)) != seg.pos - back:
                                 raise http.client.HTTPException(
                                     f"o servidor enviou outra parte do ficheiro ({resp.headers.get('Content-Range')!r})")
                             if back:
-                                self._check_seam(resp, seg.pos - back, back)
+                                self._check_seam(resp, seg.pos - back, back, mirror=source is not None)
                             self._final_url = resp.url
                         got_this = 0  # bytes this answer brought
                         while not self._stop.is_set():
@@ -1928,6 +2033,16 @@ class DownloadTask:
                             w.swaps += 1
                             w.last_swap = time.monotonic()
                             w.reset_speed()
+                    except _BadMirror as exc:
+                        # An extra server that does not have the same file: dropped; this
+                        # connection goes on with the main address (nothing of it was written).
+                        with seg.lock:
+                            seg.inflight_end = -1
+                        resp = None
+                        conn.close()
+                        self._drop_mirror(source, str(exc))
+                        source = w.source = None
+                        continue
                     except (net.HTTPError, OSError, http.client.HTTPException) as exc:
                         with seg.lock:
                             seg.inflight_end = -1
@@ -1935,6 +2050,15 @@ class DownloadTask:
                         conn.close()
                         if w.shed:
                             break
+                        if source is not None and not w.reconnect:
+                            # A mirror that refuses (HTTP error) or keeps failing: dropped, this
+                            # connection goes on with the main address.
+                            mirror_errors += 1
+                            if isinstance(exc, net.HTTPError) or mirror_errors >= 3:
+                                self._drop_mirror(source, f"{getattr(exc, 'code', '') or type(exc).__name__}")
+                                source = w.source = None
+                            self._nap(0.5)
+                            continue
                         if w.reconnect and not isinstance(exc, net.HTTPError):
                             # We cut this connection ourselves (it had stopped receiving): just
                             # open a new one now, no waiting and no failed try counted -
@@ -2115,6 +2239,27 @@ class DownloadTask:
                 if s.pos <= s.end:
                     return s.pos
         return self.size or 0
+
+    def available_from(self, pos: int) -> int:
+        """How many bytes from ``pos`` on are already downloaded, with no gap (what a player
+        that asked for that place can be given right now)."""
+        if self.status == Status.COMPLETED:
+            return max(0, (self.size or self.downloaded) - pos)
+        if not self.resumable:
+            return max(0, self.downloaded - pos)
+        cur = pos
+        with self._lock:
+            for s in sorted(self.segments, key=lambda s: s.start):
+                if s.end < cur:
+                    continue
+                if s.start > cur:
+                    break
+                if s.pos <= cur:
+                    break  # (the byte at cur is not here yet)
+                cur = min(s.pos, s.end + 1)
+                if s.pos <= s.end:
+                    break
+        return cur - pos
 
     def data_path(self) -> str | None:
         """Where the downloaded bytes are right now."""

@@ -1,5 +1,19 @@
 # Novidades do Flow Downloads
 
+## 0.9.27
+
+**Novo: ver um vídeo (ou ouvir uma música) enquanto ainda baixa.** Botão direito no download → **▶ Ver enquanto baixa**.
+- O download passa a vir por ordem, desde o início, e pede logo o fim do ficheiro: muitos MP4 têm lá o índice, e o leitor precisa dele para começar.
+- Abre no **VLC**, se estiver instalado, ou no navegador. Começa assim que houver dados, e dá para avançar no vídeo: o leitor recebe cada parte assim que ela chega.
+- Testado no Chromium a sério com um vídeo de 45 MB com o índice no fim: começou a tocar 2 s depois de o abrir, a meio do download.
+- Precisa da integração com o navegador ligada (é por esse canal que o leitor lê da app).
+
+**Novo: baixar o mesmo ficheiro de vários servidores ao mesmo tempo** (espelhos). Na janela "Adicionar" → **Outros servidores**: endereços do mesmo ficheiro noutros servidores.
+- As ligações dividem-se por todos os servidores, o que ajuda quando um é lento.
+- Antes de usar cada servidor, a app confirma que é o mesmo ficheiro: o mesmo tamanho, o envio por partes e os mesmos primeiros bytes. Também confere as junções durante o download.
+- Um servidor que falhe ou tenha outro ficheiro é posto de lado e o download continua com os outros, sem recomeçar.
+- Os detalhes mostram quantos servidores estão a ser usados.
+
 ## 0.9.26
 
 **Novo: ordenar a fila.** Os primeiros da lista começam primeiro.

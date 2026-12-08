@@ -33,6 +33,11 @@ from .status import ACTIVE, Status
 SCHEDULER_CHECK_S = 30
 
 
+def urllib_quote(name: str) -> str:
+    import urllib.parse
+    return urllib.parse.quote(name)
+
+
 def _scrub(text: str) -> str:
     """Addresses reduced to their site, and anything like a password, key or token removed."""
     import re
@@ -464,9 +469,29 @@ class Service:
             return 200, {"ok": True}
         return 404, {"ok": False}
 
+    def play_url(self, task) -> str | None:
+        """Where a player can watch ``task`` while it downloads (see mirror.serve_play)."""
+        if self.bridge is None:
+            return None
+        task.play_token = getattr(task, "play_token", None) or secrets.token_urlsafe(16)
+        from .categories import name_from_url
+        name = task.filename or name_from_url(task.url) or "video"  # (players guess the type from it)
+        return f"http://127.0.0.1:{self.bridge.port}/play/{task.play_token}/{urllib_quote(name)}"
+
     def stream(self, conn, path: str, headers: dict) -> None:
         """The browser downloads a task's bytes from us (see mirror.py)."""
         from . import mirror
+        if path.startswith("/play/"):
+            token = path.split("/")[2] if path.count("/") >= 2 else ""
+            task = next((t for t in self.manager.tasks
+                         if token and getattr(t, "play_token", None) == token), None)
+            if task is None:
+                mirror._send_error(conn, 404, "Not Found")
+                conn.close()
+                return
+            log("play", task.filename, headers.get("range"))
+            mirror.serve_play(conn, task, headers, lambda: task in self.manager.tasks)
+            return
         token = path.split("/")[2] if path.count("/") >= 2 else ""
         task = next((t for t in self.manager.tasks
                      if token and getattr(t, "stream_token", None) == token), None)

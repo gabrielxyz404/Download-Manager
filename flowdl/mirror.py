@@ -111,3 +111,63 @@ def serve(conn: socket.socket, task, headers: dict, is_alive) -> bool:
             conn.close()
         except OSError:
             pass
+
+
+def serve_play(conn: socket.socket, task, headers: dict, is_alive) -> None:
+    """A player (VLC, the browser) watching ``task`` while it downloads: the asked range
+    ("bytes=a-b"), sent as soon as those bytes are here - anywhere in the file, not only from
+    the start (a player reads a video's index at its end first). Inline, with the media type."""
+    import mimetypes
+    conn.settimeout(120)
+    f = None
+    try:
+        deadline = time.monotonic() + WAIT_FOR_START_S
+        while task.path is None or task.size is None:
+            if task.status == Status.ERROR or not is_alive() or time.monotonic() > deadline:
+                _send_error(conn, 404, "Not Found")
+                return
+            time.sleep(0.05)
+        size = task.size
+        m = re.match(r"bytes=(\d+)-(\d*)", headers.get("range", ""))
+        start = int(m.group(1)) if m else 0
+        end = min(int(m.group(2)), size - 1) if m and m.group(2) else size - 1
+        if size == 0 or start > end:
+            _send_error(conn, 416, "Range Not Satisfiable")
+            return
+        ctype = mimetypes.guess_type(task.filename or "")[0] or "application/octet-stream"
+        lines = ["HTTP/1.1 206 Partial Content" if m else "HTTP/1.1 200 OK", f"Content-Type: {ctype}",
+                 "Content-Disposition: inline", "Accept-Ranges: bytes", f"Content-Length: {end - start + 1}",
+                 "Cache-Control: no-store", "Connection: close"]
+        if m:
+            lines.append(f"Content-Range: bytes {start}-{end}/{size}")
+        conn.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+        pos = start
+        while pos <= end:
+            ready = task.available_from(pos)
+            if ready > 0:
+                if f is None:
+                    path = task.data_path()
+                    if not path:
+                        time.sleep(0.2)
+                        continue
+                    f = open(path, "rb", buffering=0)
+                f.seek(pos)
+                data = f.read(min(BLOCK, ready, end - pos + 1))
+                if not data:
+                    time.sleep(0.05)
+                    continue
+                conn.sendall(data)
+                pos += len(data)
+                continue
+            if task.status == Status.ERROR or not is_alive():
+                return
+            time.sleep(0.05)
+    except OSError:
+        return  # the player closed it (a seek: it asks again for another place)
+    finally:
+        if f is not None:
+            f.close()
+        try:
+            conn.close()
+        except OSError:
+            pass

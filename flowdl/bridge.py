@@ -283,7 +283,7 @@ class BrowserBridge:
                               + "Content-Length: 0\r\nConnection: close\r\n\r\n").encode())
                 conn.close()
                 return
-            if method == "GET" and path.startswith("/stream/") and self.on_stream:
+            if method == "GET" and path.startswith(("/stream/", "/play/")) and self.on_stream:
                 # The token in the address is the key (the browser can't send our header).
                 self.on_stream(conn, path.split("?")[0], headers)  # closes the connection
                 return
