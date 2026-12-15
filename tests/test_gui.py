@@ -356,6 +356,27 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(app.tree.item(t.id)["values"][7], "Meus")  # (new rules: recomputed)
         finally:
             self.svc.settings.categories = []
+        app._refresh(schedule=False)  # (rules back to the default: rebuilt once)
+        with mock.patch.object(app, "_row", wraps=app._row) as row:
+            app._refresh(schedule=False)
+            self.assertEqual(row.call_count, 0)  # unchanged rows are not even rebuilt
+            t.error = "disco cheio"
+            app._refresh(schedule=False)
+            self.assertEqual(row.call_count, 1)
+        self.assertEqual(app.tree.item(t.id)["values"][6], "Pausado: disco cheio")
+        t.error = None
+        self.svc.settings.queues = [{"id": "q1", "name": "Noite", "max_active": 1}]
+        self.svc.manager.queue_limits["q1"] = 1
+        self.svc.manager.move_to_queue(t, "q1")
+        try:
+            app._refresh(schedule=False)
+            self.assertEqual(app.tree.item(t.id)["values"][10], "Noite")
+            self.svc.settings.queues = [{"id": "q1", "name": "Madrugada", "max_active": 1}]
+            app._refresh(schedule=False)  # (queue renamed: rows rebuilt)
+            self.assertEqual(app.tree.item(t.id)["values"][10], "Madrugada")
+        finally:
+            self.svc.manager.move_to_queue(t, "main")
+            self.svc.settings.queues = []
         self.svc.manager.remove(t)
         app._refresh(schedule=False)
         self.assertFalse(app.tree.exists(t.id))

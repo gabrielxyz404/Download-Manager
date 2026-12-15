@@ -1,5 +1,14 @@
 # Novidades do Flow Downloads
 
+## 0.9.29
+
+**Mais leve com a janela aberta**, sobretudo com listas grandes. Medido com 3000 downloads na lista:
+- Atualizar a lista: **13,8 ms** em vez de 34,6 ms (2,5× menos). Os downloads parados ou concluídos já não são redesenhados duas vezes por segundo.
+- Processador com a janela aberta e nada a baixar: **3× menos** (320 ms em vez de 1020 ms a cada 30 s). A limpeza de memória completa passou a ser feita uma vez por minuto; a cada 3 s só limpa o que é recente.
+- Gravar a lista de downloads: **8 ms** em vez de 42 ms (5× mais rápido), sem os downloads terem de esperar por isso.
+
+Também medido e já estava bem (não mexi): a app em segundo plano gasta 0 de processador e 21 MB de memória; o motor gasta 0,85 ms de processador por MB baixado; e a janela aberta não tira velocidade aos downloads.
+
 ## 0.9.28
 
 **Novo: vídeos em streaming (HLS `.m3u8` e DASH `.mpd`) baixados pela própria app**, sem precisar do yt-dlp.

@@ -2046,10 +2046,11 @@ class App(tk.Tk):
         self.scheduler = service.scheduler
         self.colors = THEMES[theme_name(self.settings)]
         self._last_clip = ""
-        self._shown_rows: dict = {}  # id -> (values, tags, position) as last put in the list
+        self._shown_rows: dict = {}  # id -> (values, tags, position, fingerprint) as in the list
         self._cat_cache: dict = {}  # (name, link) -> category
         self._cat_rules = None
         self._shown_order: list = []
+        self._row_names = None  # (category rules, queues) the rows were built with
         self._statuses: dict[str, str] = {t.id: t.status for t in self.manager.tasks}
         self._filter = "all"
         self._last_save = time.monotonic()
@@ -2885,7 +2886,10 @@ class App(tk.Tk):
         self.after(200, show)
 
     def _collect_garbage(self) -> None:
-        gc.collect()
+        # The young objects every 3 s (~0.1 ms); everything only once a minute: a full pass walks
+        # every object in the app (15 ms with 3000 downloads in the list).
+        self._gc_rounds = getattr(self, "_gc_rounds", 0) + 1
+        gc.collect(2 if self._gc_rounds % 20 == 0 else 1)
         try:
             self.after(3000, self._collect_garbage)
         except tk.TclError:
@@ -3221,6 +3225,14 @@ class App(tk.Tk):
             return self._category(t) == f[4:]
         return True
 
+    def _fingerprint(self, t) -> tuple:
+        """Everything _row shows, unformatted: a row whose fingerprint did not change is skipped."""
+        running = t.is_running()
+        return (t.status, t.error, t.filename, t.url, t.size, t.progress, getattr(t, "check", ""),
+                t.speed_limit, getattr(t, "connection_note", ""), running,
+                (t.speed, t.eta, t.active_connections) if running else t.active_connections,
+                t.added_at, self.manager.queue_of(t))
+
     def _row(self, t) -> tuple:
         status = t.status
         if status == Status.ERROR and t.error:
@@ -3275,6 +3287,10 @@ class App(tk.Tk):
         rules_now = repr(self.settings.categories)
         if rules_now != self._cat_rules:
             self._cat_rules, self._cat_cache = rules_now, {}
+        names_now = (rules_now, repr(self.settings.queues))
+        if names_now != self._row_names:  # (category or queue names changed: rebuild the rows)
+            self._row_names = names_now
+            self._shown_rows = {iid: (v, tg, i, None) for iid, (v, tg, i, _fp) in self._shown_rows.items()}
         visible = [t for t in self.manager.tasks if self._visible(t)]
         visible_ids = [t.id for t in visible]
         # Only what changed goes to the list: rewriting every row twice a second cost 28 ms
@@ -3288,32 +3304,44 @@ class App(tk.Tk):
                         self.tree.delete(iid)
                     del shown[iid]
         for idx, t in enumerate(visible):
-            values = self._row(t)
             tags = (t.status,) + (("stripe",) if idx % 2 else ())
             before = shown.get(t.id)
-            if before is None or not self.tree.exists(t.id):
+            # A finished or paused download looks the same twice a second: building its row
+            # (sizes, date, category...) for nothing was most of the redraw with a long list.
+            fp = self._fingerprint(t)
+            if before is not None and before[3] == fp and before[1] == tags and before[2] == idx:
+                continue
+            values = before[0] if before is not None and before[3] == fp else self._row(t)
+            try:
+                if before is None:
+                    self.tree.insert("", idx, iid=t.id, values=values, tags=tags)
+                else:
+                    if before[0] != values or before[1] != tags:
+                        self.tree.item(t.id, values=values, tags=tags)
+                    if before[2] != idx:
+                        self.tree.move(t.id, "", idx)
+            except tk.TclError:  # (the row was not where we thought: put it back)
                 if self.tree.exists(t.id):
                     self.tree.delete(t.id)
                 self.tree.insert("", idx, iid=t.id, values=values, tags=tags)
-            else:
-                if before[0] != values or before[1] != tags:
-                    self.tree.item(t.id, values=values, tags=tags)
-                if before[2] != idx:
-                    self.tree.move(t.id, "", idx)
-            shown[t.id] = (values, tags, idx)
+            shown[t.id] = (values, tags, idx, fp)
         self._shown_order = visible_ids
+        finished = 0
         for t in self.manager.tasks:
-            total_speed += t.speed
-            active += t.is_running()
+            status = t.status
+            finished += status == Status.COMPLETED
+            if t.is_running():
+                total_speed += t.speed
+                active += 1
             prev = self._statuses.get(t.id)
-            if prev != t.status and t.status == Status.COMPLETED and prev is not None:
-                self.status_var.set(f"✔ Concluído: {t.filename}")
-                self.bell()
-            self._statuses[t.id] = t.status
+            if prev != status:
+                if status == Status.COMPLETED and prev is not None:
+                    self.status_var.set(f"✔ Concluído: {t.filename}")
+                    self.bell()
+                self._statuses[t.id] = status
 
-        counts = {"all": len(self.manager.tasks),
-                  "unfinished": sum(t.status != Status.COMPLETED for t in self.manager.tasks),
-                  "finished": sum(t.status == Status.COMPLETED for t in self.manager.tasks)}
+        counts = {"all": len(self.manager.tasks), "unfinished": len(self.manager.tasks) - finished,
+                  "finished": finished}
         for key, label in self.SIDEBAR:
             self.side.item(key, text=f"{label} ({counts[key]})")
         if self.settings.filter_style == "pills":

@@ -39,6 +39,16 @@ jobs:
           --exclude-module tkinter.test --exclude-module unittest.test
           packaging/launcher.py
 
+      - name: Tamanho da app (o que mais pesa)
+        continue-on-error: true  # (só informação: nunca falha o build)
+        shell: pwsh
+        run: |
+          $dist = "dist\Flow Downloads"
+          $all = Get-ChildItem $dist -Recurse -File
+          "Total: {0:N1} MB em {1} ficheiros" -f (($all | Measure-Object Length -Sum).Sum / 1MB), $all.Count
+          $all | Sort-Object Length -Descending | Select-Object -First 15 | ForEach-Object { "{0,8:N2} MB  {1}" -f ($_.Length / 1MB), $_.FullName.Substring((Resolve-Path $dist).Path.Length + 1) }
+          Get-ChildItem "$dist\_internal" -Directory | ForEach-Object { "{0,8:N2} MB  {1}\" -f ((Get-ChildItem $_.FullName -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), $_.Name } | Sort-Object -Descending | Select-Object -First 10
+
       - name: Testar o .exe
         run: python tests/e2e/windows_smoke.py "dist/Flow Downloads/Flow Downloads.exe"
 
