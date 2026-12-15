@@ -961,6 +961,24 @@ class VideoDialog(tk.Toplevel):
 def install_ffmpeg(app: "App", info: tk.StringVar | None = None, on_done=None) -> None:
     """Install ffmpeg in the background, showing the progress (in ``info`` and the status
     bar); ``on_done(ok)`` afterwards, in the window's thread."""
+    install_in_background(app, "o ffmpeg", "ffmpeg", video.install_ffmpeg, info, on_done)
+
+
+def install_torrents(app: "App", info: tk.StringVar | None = None, on_done=None) -> None:
+    """Install the torrent support (libtorrent, ~5 MB) the same way."""
+    from . import torrent
+
+    def done(ok: bool) -> None:
+        if ok and app.settings.torrent_links:
+            torrent.register_links(True)  # (Windows: magnet links and .torrent files open here)
+        if on_done:
+            on_done(ok)
+    install_in_background(app, "o suporte a torrents", "Torrents", torrent.install, info, done)
+
+
+def install_in_background(app: "App", what: str, title: str, install, info=None, on_done=None) -> None:
+    """``install(progress)`` -> (ok, message) in a thread; the progress in ``info`` and the
+    status bar; ``on_done(ok)`` afterwards, in the window's thread."""
     q: queue.Queue = queue.Queue()
     shown = {"pct": -1}
 
@@ -968,12 +986,12 @@ def install_ffmpeg(app: "App", info: tk.StringVar | None = None, on_done=None) -
         pct = int(done * 100 / total) if total else -1
         if pct != shown["pct"]:
             shown["pct"] = pct
-            q.put(("progress", f"A instalar o ffmpeg... {pct}%" if pct >= 0
-                   else f"A instalar o ffmpeg... {done // (1024 * 1024)} MB"))
+            q.put(("progress", f"A instalar {what}... {pct}%" if pct >= 0
+                   else f"A instalar {what}... {done // (1024 * 1024)} MB"))
 
     def run():
         try:
-            q.put(("done", video.install_ffmpeg(progress)))
+            q.put(("done", install(progress)))
         except Exception as exc:  # noqa: BLE001 - always an answer
             q.put(("done", (False, f"falhou ({type(exc).__name__}: {exc})")))
     threading.Thread(target=run, daemon=True).start()
@@ -997,16 +1015,233 @@ def install_ffmpeg(app: "App", info: tk.StringVar | None = None, on_done=None) -
                 if ok:
                     say("✔ " + msg)
                 else:
-                    say("ffmpeg: " + msg)
-                    messagebox.showerror("ffmpeg", "Não consegui instalar o ffmpeg:\n\n" + msg)
+                    say(f"{title}: {msg}")
+                    messagebox.showerror(title, f"Não consegui instalar {what}:\n\n{msg}")
                 if on_done:
                     on_done(ok)
                 return
         except queue.Empty:
             app.after(300, poll)
 
-    say("A instalar o ffmpeg...")
+    say(f"A instalar {what}...")
     app.after(300, poll)
+
+
+class TorrentDialog(tk.Toplevel):
+    """Add a torrent: a magnet link, a .torrent link or a .torrent file. Shows its files (to
+    choose some) and the folder; a magnet's file list comes from the swarm first."""
+
+    def __init__(self, app: "App", source: str = "", data: bytes | None = None) -> None:
+        super().__init__(app)
+        from . import torrent
+        self.app, self.source, self.data = app, source.strip(), data
+        self.title("Adicionar torrent")
+        app.attach_dialog(self)
+        self.minsize(640, 0)
+        self.results: queue.Queue = queue.Queue()
+        self.stop = threading.Event()
+        self.info_data: dict | None = None
+        self.checked: set[int] = set()
+
+        frm = ttk.Frame(self, padding=14)
+        frm.pack(fill="both", expand=True)
+        self.name_var = tk.StringVar(value="Torrent")
+        ttk.Label(frm, textvariable=self.name_var, font=("", 11, "bold"), wraplength=580).pack(anchor="w")
+        self.size_var = tk.StringVar()
+        ttk.Label(frm, textvariable=self.size_var, foreground=app.colors["muted"]).pack(anchor="w", pady=(2, 8))
+        self.tree = ttk.Treeview(frm, columns=("size",), show="tree headings", selectmode="extended", height=10)
+        self.tree.heading("#0", text="Ficheiro")
+        self.tree.heading("size", text="Tamanho")
+        self.tree.column("#0", width=470)
+        self.tree.column("size", width=110, anchor="e")
+        self.tree.pack(fill="both", expand=True)
+        self.tree.bind("<Button-1>", self._click)
+        self.tree.bind("<space>", lambda _e: self._toggle(self.tree.selection()))
+        row = ttk.Frame(frm)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Button(row, text="Todos", command=lambda: self._set_all(True)).pack(side="left")
+        ttk.Button(row, text="Nenhum", command=lambda: self._set_all(False)).pack(side="left", padx=6)
+
+        st = app.settings
+        base = st.dest_dir
+        folder = os.path.join(base, "Torrents") if getattr(st, "category_folders", False) else base
+        self.folder_var = tk.StringVar(value=folder)
+        dest = ttk.Frame(frm)
+        dest.pack(fill="x", pady=(10, 0))
+        ttk.Label(dest, text="Guardar em:").pack(side="left")
+        ttk.Entry(dest, textvariable=self.folder_var).pack(side="left", fill="x", expand=True, padx=6)
+        ttk.Button(dest, text="...", width=3, command=self._browse).pack(side="left")
+
+        self.note = tk.StringVar()
+        ttk.Label(frm, textvariable=self.note, foreground=app.colors["muted"], wraplength=580).pack(anchor="w", pady=6)
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x")
+        self.install_btn = ttk.Button(btns, text="Instalar suporte a torrents (≈ 5 MB)", command=self._install)
+        ttk.Button(btns, text="Cancelar", command=self.destroy).pack(side="right")
+        self.go = ttk.Button(btns, text="⬇ Baixar", command=self._download, state="disabled")
+        self.go.pack(side="right", padx=6)
+        self.bind("<Return>", lambda _e: self._download())
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.bind("<Destroy>", lambda e: e.widget is self and self.stop.set())
+
+        if torrent.available():
+            self._read()
+        elif torrent.can_install():
+            self.note.set("Para baixar torrents, a app precisa do suporte a torrents (libtorrent, ≈ 5 MB). "
+                          "É instalado uma vez, só para esta app.")
+            self.install_btn.pack(side="left")
+        else:
+            self.note.set("O suporte a torrents não existe para este sistema.")
+        self.lift()
+        self.attributes("-topmost", True)
+        self.after(400, lambda: self.winfo_exists() and self.attributes("-topmost", False))
+        self.focus_force()
+
+    # -- getting the file list
+    def _install(self) -> None:
+        self.install_btn.state(["disabled"])
+
+        def done(ok: bool) -> None:
+            if not self.winfo_exists():
+                return
+            if ok:
+                self.install_btn.pack_forget()
+                self._read()
+            else:
+                self.install_btn.state(["!disabled"])
+        install_torrents(self.app, self.note, done)
+
+    def _read(self) -> None:
+        from . import net, torrent
+        src, data = self.source, self.data
+        if torrent.is_magnet(src):
+            self.note.set("A pedir a lista de ficheiros aos outros computadores do torrent...")
+        else:
+            self.note.set("A ler o torrent...")
+
+        def run():
+            try:
+                if data is not None:
+                    info = torrent.read_torrent_file(data)
+                elif torrent.is_magnet(src):
+                    info = torrent.fetch_metadata(src, stop=self.stop)
+                elif src.lower().startswith(("http://", "https://")):
+                    info = torrent.read_torrent_file(net.fetch(src, torrent.MAX_TORRENT_FILE, timeout=30))
+                else:
+                    with open(src, "rb") as f:
+                        info = torrent.read_torrent_file(f.read(torrent.MAX_TORRENT_FILE + 1))
+                self.results.put(("ok", info))
+            except InterruptedError:
+                pass
+            except Exception as exc:  # noqa: BLE001 - always an answer
+                self.results.put(("error", str(exc) or type(exc).__name__))
+        threading.Thread(target=run, daemon=True).start()
+        self.after(200, self._poll)
+
+    def _poll(self) -> None:
+        if not self.winfo_exists():
+            return
+        try:
+            kind, data = self.results.get_nowait()
+        except queue.Empty:
+            self.after(200, self._poll)
+            return
+        if kind == "error":
+            self.note.set("Não consegui ler este torrent: " + data)
+            return
+        self._show(data)
+
+    def _show(self, info: dict) -> None:
+        self.info_data = info
+        self.name_var.set(info["name"])
+        self.tree.delete(*self.tree.get_children())
+        folders: dict[str, str] = {}
+        for f in info["files"]:
+            parts = f["path"].split("/")
+            parent = ""
+            for depth in range(1, len(parts)):
+                key = "/".join(parts[:depth])
+                if key not in folders:
+                    folders[key] = self.tree.insert(parent, "end", iid="d:" + key, text="📁 " + parts[depth - 1],
+                                                    open=depth <= 2)
+                parent = folders[key]
+            self.tree.insert(parent, "end", iid=f"f{f['index']}", text=parts[-1], values=(format_size(f["size"]),))
+        self.checked = {f["index"] for f in info["files"]}
+        self._paint()
+        self.note.set("Clique num ficheiro para o tirar ou voltar a pôr. Os torrents vêm de outros "
+                      "computadores: a velocidade depende de quantos o partilham.")
+        self.go.state(["!disabled"])
+
+    # -- choosing files
+    def _files_under(self, iid: str) -> list[int]:
+        if iid.startswith("f"):
+            return [int(iid[1:])]
+        out = []
+        for child in self.tree.get_children(iid):
+            out += self._files_under(child)
+        return out
+
+    def _toggle(self, iids) -> None:
+        for iid in iids:
+            files = self._files_under(iid)
+            on = not all(i in self.checked for i in files)
+            self.checked = (self.checked | set(files)) if on else (self.checked - set(files))
+        self._paint()
+
+    def _click(self, event) -> None:
+        iid = self.tree.identify_row(event.y)
+        if iid and self.tree.identify_element(event.x, event.y) != "Treeitem.indicator":
+            self._toggle([iid])
+
+    def _set_all(self, on: bool) -> None:
+        if self.info_data:
+            self.checked = {f["index"] for f in self.info_data["files"]} if on else set()
+            self._paint()
+
+    def _paint(self) -> None:
+        def walk(iid: str) -> None:
+            files = self._files_under(iid)
+            mark = "☑" if all(i in self.checked for i in files) else ("☐" if not any(
+                i in self.checked for i in files) else "◩")
+            text = self.tree.item(iid, "text")
+            text = text[2:] if text[:1] in "☑☐◩" else text
+            self.tree.item(iid, text=f"{mark} {text}")
+            for child in self.tree.get_children(iid):
+                walk(child)
+        for top in self.tree.get_children():
+            walk(top)
+        if self.info_data:
+            size = sum(f["size"] for f in self.info_data["files"] if f["index"] in self.checked)
+            n = len(self.checked)
+            self.size_var.set(f"{n} de {len(self.info_data['files'])} ficheiro(s) · {format_size(size)}")
+
+    def _browse(self) -> None:
+        path = filedialog.askdirectory(initialdir=self.folder_var.get(), parent=self)
+        if path:
+            self.folder_var.set(path)
+
+    # -- adding
+    def _download(self) -> None:
+        from .torrent import TorrentTask
+        info = self.info_data
+        if not info:
+            return
+        if not self.checked:
+            messagebox.showwarning("Torrent", "Escolha pelo menos um ficheiro.", parent=self)
+            return
+        folder = self.folder_var.get().strip() or self.app.settings.dest_dir
+        everything = len(self.checked) == len(info["files"])
+        size = sum(f["size"] for f in info["files"] if f["index"] in self.checked)
+        existing = next((t for t in self.app.manager.tasks
+                         if getattr(t, "kind", "") == "torrent" and t.url == info["magnet"]), None)
+        if existing is not None:
+            messagebox.showinfo("Torrent", f"Este torrent já está na lista: {existing.filename}", parent=self)
+            return
+        task = TorrentTask(folder, info["params"], None if everything else sorted(self.checked),
+                           info["name"], info["magnet"], size=size)
+        self.app.manager.add_task(task)
+        self.app.status_var.set(f"Torrent adicionado: {info['name']}")
+        self.destroy()
 
 
 def re_safe(text: str) -> str:
@@ -1642,6 +1877,9 @@ class DetailsPanel(ttk.Frame):
             peak = f" (máx {format_size(t.peak_speed)}/s)" if getattr(t, "peak_speed", 0) and not limit else ""
             rows = [("Baixado", got), ("Velocidade", f"{format_size(t.speed)}/s{limit}{peak}"),
                     ("Falta", format_time(t.eta)), ("Ligações", conns), ("Guardar em", folder)]
+            if getattr(t, "kind", "") == "torrent":  # (peers, not connections; and what it sends)
+                rows[3] = ("Parceiros", f"{t.peers}" + (f" · {t.connection_note}" if t.connection_note else ""))
+                rows.insert(2, ("A enviar", f"{format_size(t.upload_speed)}/s · {format_size(t.uploaded)} enviados"))
             buttons = [("॥ Pausar", app._pause), ("Abrir pasta", app._open_folder), ("✕", app._remove)]
         elif st == Status.COMPLETED:
             took = getattr(t, "active_seconds", 0.0)
@@ -1958,6 +2196,24 @@ class SettingsDialog(tk.Toplevel):
                 if state == "instalado pela app":
                     self._row("Remover o ffmpeg instalado pela app", "Remover",
                               lambda: (video.remove_ffmpeg(), app.status_var.set("ffmpeg removido")))
+            self._head("Torrents")
+            from . import torrent
+            state = torrent.state()
+            if state == "não instalado":
+                if torrent.can_install():
+                    self._row("Suporte a torrents (links magnet e ficheiros .torrent): não instalado",
+                              "Instalar...", lambda: install_torrents(
+                                  app, on_done=lambda _ok: self.winfo_exists() and self._fill()))
+                else:
+                    ttk.Label(self.page, text="Suporte a torrents: não existe para este sistema").pack(
+                        anchor="w", pady=3)
+            else:
+                self._row(f"Suporte a torrents: {state}", "Abrir .torrent...", app._open_torrent)
+                if state == "instalado pela app":
+                    self._row("Remover o suporte a torrents", "Remover", self._remove_torrents)
+            if os.name == "nt":
+                self._setting_check("Abrir links magnet e ficheiros .torrent com o Flow Downloads",
+                                    "torrent_links", self._torrent_links)
 
     def _card(self, parent, value: str, name: str, sub: str) -> None:
         c = self.app.colors
@@ -2001,6 +2257,23 @@ class SettingsDialog(tk.Toplevel):
                 svc.start_tray()
         elif hasattr(svc, "stop_tray"):
             svc.stop_tray()
+
+    def _torrent_links(self) -> None:
+        from . import torrent
+        torrent.register_links(bool(self.app.settings.torrent_links) and torrent.state() != "não instalado")
+
+    def _remove_torrents(self) -> None:
+        from . import torrent
+        if any(getattr(t, "kind", "") == "torrent" and t.is_running() for t in self.app.manager.tasks):
+            messagebox.showinfo("Torrents", "Pause os torrents que estão a baixar antes de remover.", parent=self)
+            return
+        torrent.register_links(False)
+        if torrent.remove():
+            self.app.status_var.set("Suporte a torrents removido")
+        else:
+            self.app.status_var.set("O suporte a torrents será removido quando a app reiniciar")
+            self.app.settings.remove_torrents_at_start = True
+            self.app.settings.save()
 
     def _awake(self) -> None:
         self.app.manager.keep_awake = self.app.settings.keep_awake
@@ -2169,6 +2442,7 @@ class App(tk.Tk):
         gear.add_command(label="Adicionar URL...", accelerator="Ctrl+N", command=self.open_add_dialog)
         gear.add_command(label="Adicionar vários links...", accelerator="Ctrl+Shift+N",
                          command=lambda: BatchDialog(self))
+        gear.add_command(label="Abrir ficheiro .torrent...", accelerator="Ctrl+O", command=self._open_torrent)
         gear.add_command(label="Baixar vídeo (YouTube, Instagram...)...", command=self.open_video_dialog)
         gear.add_command(label="Capturar arquivos de um site...", command=lambda: GrabberDialog(self))
         gear.add_separator()
@@ -2213,6 +2487,7 @@ class App(tk.Tk):
         self.menus += [gear, looks, dl, cols]
         self.bind_all("<Control-n>", lambda _e: self.open_add_dialog())
         self.bind_all("<Control-N>", lambda _e: BatchDialog(self))  # (Ctrl+Shift+N)
+        self.bind_all("<Control-o>", lambda _e: self._open_torrent())
         self.bind("<Control-comma>", lambda _e: self.open_settings())
         self.bind("<Control-w>", lambda _e: self.close_window())
         self.bind("<Control-q>", lambda _e: self.quit_all())
@@ -2621,10 +2896,22 @@ class App(tk.Tk):
     def open_add_dialog(self, url: str = "") -> None:
         AddDialog(self, url or self.url_var.get().strip())
 
+    def _open_torrent(self) -> None:
+        path = filedialog.askopenfilename(parent=self, title="Abrir ficheiro .torrent",
+                                          filetypes=[("Torrents", "*.torrent"), ("Todos os ficheiros", "*.*")])
+        if path:
+            TorrentDialog(self, path)
+
     def _quick_add(self) -> None:
+        from .torrent import looks_like_torrent
         url = self.url_var.get().strip()
+        if looks_like_torrent(url):  # a magnet link or a .torrent (link or file)
+            self.url_var.set("")
+            TorrentDialog(self, url)
+            return
         if not url.lower().startswith(("http://", "https://", "ftp://", "ftps://")):
-            messagebox.showwarning("URL inválida", "Informe um link que comece com http://, https:// ou ftp://",
+            messagebox.showwarning("URL inválida", "Informe um link que comece com http://, https://, ftp:// "
+                                   "ou magnet:",
                                    parent=self)
             return
         self.url_var.set("")
@@ -3111,6 +3398,9 @@ class App(tk.Tk):
                 continue
             if item.get("kind") == "video":
                 VideoDialog(self, item["page"], item.get("title"), item.get("media"), item.get("cookie_jar"))
+                continue
+            if item.get("kind") == "torrent":  # (a magnet from the browser, or opened in Windows)
+                TorrentDialog(self, item["source"])
                 continue
             from .service import browser_request
             headers, cookies = browser_request(item)

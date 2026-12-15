@@ -121,6 +121,8 @@ class Settings:
         self.host_limits: dict = {}  # max connections per site, e.g. {"lento.com": 2}
         self.keep_awake = True       # no sleep while downloading (Windows)
         self.mark_internet = True    # Windows warns before running a downloaded program, as with the browser
+        self.torrent_links = True    # magnet links and .torrent files open in the app (once torrents are installed)
+        self.remove_torrents_at_start = False  # (removing it was asked while it was in use)
         self.category_folders = True   # save each category in its own folder (Downloads/Vídeos...)
         self.categories: list = []     # rules + folders; empty = the defaults (categories.default_rules)
         self._load()

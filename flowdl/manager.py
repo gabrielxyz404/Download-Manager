@@ -24,6 +24,9 @@ def task_from_dict(d: dict):
 
 
 def _task_from_dict(d: dict):
+    if d.get("kind") == "torrent":
+        from .torrent import TorrentTask
+        return TorrentTask.from_dict(d)
     if d.get("kind") == "stream":
         from .stream import StreamTask
         return StreamTask.from_dict(d)
@@ -101,6 +104,8 @@ class DownloadManager:
                 task.status = Status.QUEUED
             task.on_done = self._task_done
             task.on_change = self._task_changed
+            if hasattr(task, "state_dir"):
+                task.state_dir = str(self.db_path.parent / "torrents")
             if getattr(task, "leftovers", None):  # temporary copies left behind last time
                 from .engine import _remove_quietly
                 task.leftovers = [p for p in task.leftovers if not _remove_quietly(p)]
@@ -194,14 +199,17 @@ class DownloadManager:
         in the browser: the browser would have started it; the limit is for the queue)."""
         task.on_done = self._task_done
         task.on_change = self._task_changed
+        if hasattr(task, "state_dir"):  # (a torrent: what it needs to resume lives next to the list)
+            task.state_dir = str(self.db_path.parent / "torrents")
         if hasattr(task, "mark_internet"):
             task.mark_internet = self.mark_internet
+        if hasattr(task, "mark_internet") and getattr(task, "kind", "") != "torrent":
             task.host_memory = self.host_memory
             from .hostmemory import limit_for
             limit = limit_for(self.host_limits, task.url)
             if limit:
                 task.connections = min(task.connections, limit)
-        if self.mode_connections:
+        if self.mode_connections and getattr(task, "kind", "") != "torrent":
             task.connections = max(1, min(task.connections, self.mode_connections))
         if not start:
             task.status = Status.PAUSED
@@ -227,7 +235,23 @@ class DownloadManager:
         with self._lock:
             if task in self.tasks:
                 self.tasks.remove(task)
-        if delete_files and task.path:
+        if hasattr(task, "files_to_remove"):  # a torrent: its own files (if asked), never the folder
+            if delete_files:
+                for p in task.files_to_remove():
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+                    parent = os.path.dirname(p)  # (folders of the torrent left empty go too)
+                    while os.path.normcase(parent).startswith(os.path.normcase(task.path + os.sep)) \
+                            or os.path.normcase(parent) == os.path.normcase(task.path):
+                        try:
+                            os.rmdir(parent)
+                        except OSError:
+                            break
+                        parent = os.path.dirname(parent)
+            task.forget()
+        elif delete_files and task.path:
             for p in (task.path + ".part", task.path + ".part.json"):
                 try:
                     os.remove(p)

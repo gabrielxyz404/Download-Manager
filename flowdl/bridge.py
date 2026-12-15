@@ -10,6 +10,7 @@ come from our extension (or a program on this computer), so websites cannot push
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import socket
 import threading
@@ -91,8 +92,29 @@ def _expected(size, mime) -> dict | None:
     return {"size": max(0, size), "type": mime}
 
 
+def _torrent_item(data: dict, local: bool) -> dict:
+    """A torrent to add: a magnet link, a .torrent link, or (from a program on this computer:
+    Windows opening a file) a .torrent file. The app shows its files before anything starts."""
+    from .torrent import is_magnet
+    source = str(data.get("source") or data.get("url") or "").strip()
+    if len(source) > 8192:
+        raise ValueError("link grande demais")
+    low = source.lower().split("?")[0].split("#")[0]
+    if is_magnet(source):
+        pass
+    elif low.startswith(("http://", "https://")) and low.endswith(".torrent"):
+        urlsplit(source).port  # (raises ValueError for a broken address)
+    elif local and low.endswith(".torrent") and os.path.isfile(source):
+        source = os.path.abspath(source)
+    else:
+        raise ValueError("não é um torrent")
+    return {"kind": "torrent", "source": source}
+
+
 def _download_item(data: dict) -> dict:
     url = str(data.get("url", ""))
+    if url[:7].lower() == "magnet:":  # (right-click → Baixar com Flow Downloads on a magnet link)
+        return _torrent_item({"source": url}, local=False)
     ftp = url.lower().startswith(("ftp://", "ftps://"))  # (from the right-click menu: browsers no longer open them)
     if not url.startswith(("http://", "https://")) and not ftp:
         raise ValueError("url inválida")
@@ -166,7 +188,7 @@ def handle_request(method: str, path: str, headers: dict, body: bytes,
         if not isinstance(data, dict):
             return 400, {"ok": False}
         return api(method, path, data)
-    if method != "POST" or path not in ("/add", "/video", "/show"):
+    if method != "POST" or path not in ("/add", "/video", "/show", "/torrent"):
         return 403, {"ok": False}
     try:
         if path == "/show":
@@ -175,7 +197,8 @@ def handle_request(method: str, path: str, headers: dict, body: bytes,
             data = json.loads(body or b"{}")
             if not isinstance(data, dict):
                 raise ValueError("esperado um objeto JSON")
-            item = _video_item(data) if path == "/video" else _download_item(data)
+            item = _video_item(data) if path == "/video" else \
+                _torrent_item(data, local=origin == "") if path == "/torrent" else _download_item(data)
     except (ValueError, TypeError, AttributeError, OverflowError, RecursionError) as exc:
         return 400, {"ok": False, "error": str(exc)[:200]}
     item["extension_ok"] = extension_ok(headers)  # lets the app suggest an update

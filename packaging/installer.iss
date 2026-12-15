@@ -77,11 +77,21 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Cmd: String;
 begin
   if CurUninstallStep = usPostUninstall then
   begin
     { "Start with Windows" may have been switched on in the app (not by this installer). }
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'FlowDownloads');
+    { Magnet links and .torrent files (set by the app): only if they still point to us. }
+    if RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Classes\magnet\shell\open\command', '', Cmd) and
+       (Pos(Lowercase(ExpandConstant('{app}')), Lowercase(Cmd)) > 0) then
+      RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\Classes\magnet');
+    if RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Classes\.torrent', '', Cmd) and (Cmd = 'FlowDownloads.Torrent') then
+      RegDeleteValue(HKEY_CURRENT_USER, 'Software\Classes\.torrent', '');
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Classes\.torrent\OpenWithProgids', 'FlowDownloads.Torrent');
+    RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\Classes\FlowDownloads.Torrent');
     { The download list (with site logins), settings and logs: the user decides. }
     if (not UninstallSilent) and DirExists(ExpandConstant('{userappdata}\FlowDownloads')) and
        (MsgBox('Apagar também a lista de downloads, as configurações e os registos do Flow Downloads?' + #13#10#13#10 +

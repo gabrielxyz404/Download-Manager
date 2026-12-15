@@ -743,6 +743,9 @@ class Service:
     def _accept_item(self, item: dict) -> bool:
         if item.get("kind") == "show":
             return True
+        if item.get("kind") == "torrent":  # (its files are shown before anything starts)
+            self.pending.append(item)
+            return True
         if item.get("kind") == "video" or self.settings.confirm_browser:
             self.pending.append(item)
             return True
@@ -932,9 +935,24 @@ def _existing_instance(port: int = DEFAULT_PORT, show: bool = True) -> bool:
         return False
 
 
-def run(background: bool = False) -> None:
+def _send_to_instance(path: str, payload: dict, port: int = DEFAULT_PORT) -> bool:
+    """Hand something to the copy of the app already running. True if it took it."""
+    import json
+    body = json.dumps(payload).encode("utf-8")
     try:
-        _run(background)
+        with socket.create_connection(("127.0.0.1", port), timeout=2) as s:
+            s.settimeout(5)
+            s.sendall(f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-FlowDL: 1\r\n"
+                      f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+            return s.recv(4096).startswith(b"HTTP/1.1 200")
+    except OSError:
+        return False
+
+
+def run(background: bool = False, open_item: str | None = None) -> None:
+    """``open_item``: a magnet link or .torrent file Windows asked us to open."""
+    try:
+        _run(background, open_item)
     except BaseException as exc:  # record why the program stopped (there may be no console)
         if isinstance(exc, (SystemExit, KeyboardInterrupt)):
             raise
@@ -948,14 +966,17 @@ def run(background: bool = False) -> None:
         raise
 
 
-def _run(background: bool) -> None:
+def _run(background: bool, open_item: str | None = None) -> None:
     log("start", sys.executable, sys.argv)
     if os.environ.get("FLOWDL_DEBUG") and hasattr(__import__("signal"), "SIGUSR1"):
         # Diagnosis: "kill -USR1 <pid>" writes where every thread is (a stuck app tells why).
         import faulthandler
         import signal
         faulthandler.register(signal.SIGUSR1, file=open(config_dir() / "stacks.log", "a"), all_threads=True)
-    if _existing_instance(show=not background):
+    if open_item and _send_to_instance("/torrent", {"source": open_item}):
+        log("torrent handed to the running copy")
+        return
+    if _existing_instance(show=not background and not open_item):
         log("already running")
         return
     global _INSTANCE_LOCK
@@ -968,11 +989,23 @@ def _run(background: bool) -> None:
         return
     svc = Service()
     svc.slim_enabled = True
+    if open_item:
+        svc.pending.append({"kind": "torrent", "source": open_item})
     try:  # let the browser start us when we are closed (Windows; quick, only writes changes)
         from . import nativehost
         nativehost.register()
     except Exception as exc:  # noqa: BLE001 - never stop the app for this
         log("native host registration failed:", exc)
+    try:
+        from . import torrent
+        if getattr(svc.settings, "remove_torrents_at_start", False):  # (it was in use when asked)
+            torrent.remove()
+            svc.settings.remove_torrents_at_start = False
+            svc.settings.save()
+        elif os.name == "nt" and svc.settings.torrent_links and torrent.state() == "instalado pela app":
+            torrent.register_links(True)  # (the program may have moved: an update, a new folder)
+    except Exception as exc:  # noqa: BLE001 - never stop the app for this
+        log("torrent links:", exc)
     if svc.settings.browser_integration:
         log("bridge", "listening" if svc.start_bridge(retries=20) else "FAILED to listen")
     try:
@@ -1017,4 +1050,16 @@ def _run(background: bool) -> None:
 
 
 def main() -> None:
-    run(background="--background" in sys.argv[1:])
+    run(background="--background" in sys.argv[1:], open_item=open_argument(sys.argv[1:]))
+
+
+def open_argument(args: list[str]) -> str | None:
+    """``--open X`` (how Windows starts us for a magnet link or a .torrent file), or a bare
+    magnet link / .torrent file as the only argument."""
+    from .torrent import looks_like_torrent
+    rest = [a for a in args if a != "--background"]
+    if len(rest) == 2 and rest[0] == "--open":
+        return rest[1]
+    if len(rest) == 1 and looks_like_torrent(rest[0]):
+        return rest[0]
+    return None

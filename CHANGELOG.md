@@ -1,5 +1,18 @@
 # Novidades do Flow Downloads
 
+## 0.9.30
+
+**Novo: torrents** (links magnet e ficheiros `.torrent`).
+- Cola um link magnet ou um link `.torrent` na barra, usa ⚙ → **Abrir ficheiro .torrent** (Ctrl+O), ou clica com o botão direito num link magnet no navegador → Baixar com Flow Downloads.
+- Antes de começar, a app mostra os ficheiros do torrent: escolhe só os que queres (clica para tirar ou pôr) e a pasta.
+- Num link magnet, a app pede primeiro a lista de ficheiros aos outros computadores; nada é baixado até escolheres.
+- Pausar e continuar funciona, mesmo depois de fechar a app: continua de onde parou.
+- Respeita o modo de velocidade (Máxima, Normal, Baixa), o limite de cada download e o proxy das Configurações.
+- Nos detalhes: quantos parceiros, o que está a receber e o que está a enviar.
+- Quando acaba, deixa de partilhar (os ficheiros ficam onde estão).
+- No Windows, os links magnet e os ficheiros `.torrent` passam a abrir no Flow Downloads (pode desligar em Configurações → Atualizações → Torrents).
+- O suporte a torrents é instalado uma vez, quando o pedes (≈ 5 MB, a mesma biblioteca do qBittorrent), e só fica nesta app. Por isso o instalador não ficou maior.
+
 ## 0.9.29
 
 **Mais leve com a janela aberta**, sobretudo com listas grandes. Medido com 3000 downloads na lista:

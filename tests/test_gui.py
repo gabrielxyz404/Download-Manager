@@ -498,6 +498,56 @@ class GuiTests(unittest.TestCase):
         self.svc.manager.save()
         self.assertIn('"kind": "stream"', read_text(self.svc.manager.db_path))
 
+    def test_torrent_file_choose_files_and_download(self):
+        """A .torrent pasted in the bar: its files listed with ticks, one left out, downloaded
+        from a local swarm; then it is in the list (and the saved list) as a torrent."""
+        from flowdl import torrent
+        if torrent.load() is None:
+            self.skipTest("libtorrent não instalada")
+        from tests.test_torrent import LOCAL, make_swarm
+        home = tempfile.mkdtemp(dir=self.tmp)
+        _src, files, data, seed, _h = make_swarm(home)
+        path = os.path.join(home, "album.torrent")
+        with open(path, "wb") as f:
+            f.write(data)
+        with mock.patch.dict(torrent.SESSION_OVERRIDES, LOCAL), \
+                mock.patch.object(torrent, "EXTRA_PEERS", [("127.0.0.1", seed.listen_port())]), \
+                mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": home, "APPDATA": home}):
+            app = self.open_app()
+            app.url_var.set(path)
+            app._quick_add()
+            dlg = dialogs(app, self.gui.TorrentDialog)[0]
+            self.assertTrue(pump(app, 10, lambda: "disabled" not in dlg.go.state()))
+            self.assertEqual(dlg.name_var.get(), "Album")
+            a = next(f["index"] for f in dlg.info_data["files"] if f["path"].endswith("a.bin"))
+            self.assertIn("☑", dlg.tree.item(f"f{a}", "text"))
+            dlg._toggle([f"f{a}"])
+            self.assertIn("☐", dlg.tree.item(f"f{a}", "text"))
+            self.assertIn("◩", dlg.tree.item("d:Album", "text"))  # (the folder: some ticked)
+            self.assertIn("2 de 3", dlg.size_var.get())
+            dlg.folder_var.set(self.dl)
+            dlg._download()
+            task = self.svc.manager.tasks[-1]
+            self.assertEqual(task.kind, "torrent")
+            self.wait_status(task, "Concluído", 60)
+            with open(os.path.join(self.dl, "Album", "b.bin"), "rb") as f:
+                self.assertEqual(f.read(), files["Album/b.bin"])
+            self.assertFalse(os.path.isfile(os.path.join(self.dl, "Album", "a.bin")))
+            app._refresh(schedule=False)
+            self.assertEqual(app.tree.item(task.id)["values"][0], "Album")
+            self.svc.manager.save()
+            self.assertIn('"kind": "torrent"', read_text(self.svc.manager.db_path))
+            # The same torrent again: refused (it is already in the list)
+            app.url_var.set(path)
+            app._quick_add()
+            again = dialogs(app, self.gui.TorrentDialog)[-1]
+            self.assertTrue(pump(app, 10, lambda: "disabled" not in again.go.state()))
+            with mock.patch.object(self.gui.messagebox, "showinfo") as info:
+                again._download()
+            self.assertIn("já está na lista", info.call_args[0][1])
+            again.destroy()
+            del seed
+
     def test_connections_per_download_setting(self):
         """Configurações -> Downloads: the maximum for new downloads (before, only the "+"
         window had it), and the "+" window starts from it."""
