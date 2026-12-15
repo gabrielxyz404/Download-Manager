@@ -200,7 +200,10 @@ class TorrentTests(unittest.TestCase):
         self.assertEqual((t2.filename, t2.size, t2.status), ("Album", t.size, Status.PAUSED))
         m2.resume(t2)
         self.assertTrue(wait(lambda: t2.status == Status.COMPLETED, 60), (t2.status, t2.error))
-        self.assertTrue(self.same("Album/b.bin"))
+        on_disk = {rel: os.path.getsize(os.path.join(self.dl, *rel.split("/")))
+                   if os.path.exists(os.path.join(self.dl, *rel.split("/"))) else None for rel in self.files}
+        self.assertTrue(all(self.same(rel) for rel in self.files),
+                        (t2.size, t2.downloaded, t2.path, t2.wanted, on_disk, os.listdir(self.dl)))
         state = os.path.join(t2.state_dir, f"{t2.id}.resume")
         self.assertTrue(os.path.isfile(state))
         m2.remove(t2, delete_files=True)

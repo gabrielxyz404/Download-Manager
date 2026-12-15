@@ -773,8 +773,8 @@ class TorrentTask:
                     self.status, self.connection_note = Status.CONNECTING, "a obter a lista de ficheiros"
                 elif st.state in (states.checking_files, states.checking_resume_data, states.queued_for_checking):
                     self.status, self.connection_note = Status.CONNECTING, "a verificar o que já existe"
-                elif st.is_finished:
-                    break
+                elif st.is_finished and st.has_metadata and st.total_wanted_done >= st.total_wanted:
+                    break  # (every chosen byte is here and checked)
                 else:
                     self.status = Status.DOWNLOADING
                     self.connection_note = "" if self.peers else "à procura de parceiros"
