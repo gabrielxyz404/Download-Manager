@@ -698,14 +698,40 @@ class TorrentTask:
             self._store(data)
         self._resume_event.set()
 
-    def _save_resume(self, h, wait: float) -> None:
+    def _save_resume(self, h, wait: float, flush: bool = False) -> None:
+        """``flush``: libtorrent first writes everything it still holds to the files (at the
+        end and on pause: before, the last pieces could still be in its write queue)."""
         lt = load()
+        flags = lt.save_resume_flags_t.save_info_dict
+        if flush:
+            flags |= lt.save_resume_flags_t.flush_disk_cache
         self._resume_event.clear()
         try:
-            h.save_resume_data(lt.save_resume_flags_t.save_info_dict)
+            h.save_resume_data(flags)
         except Exception:
             return
         self._resume_event.wait(wait)
+
+    @staticmethod
+    def _close(s: "_Session", h, task) -> None:
+        """Take the torrent out of the session and wait until it let go of its files (Windows
+        keeps files of a torrent still in the session open: "Abrir", extract, antivirus)."""
+        with s.lock:
+            key = _Session.key(h)
+            if s.tasks.get(key) is task:
+                del s.tasks[key]
+        try:
+            s.ses.remove_torrent(h)  # (the files stay: nothing is shared after it ends)
+        except Exception:
+            return
+        end = time.monotonic() + 15
+        while time.monotonic() < end:
+            try:
+                if not h.is_valid():
+                    break
+            except Exception:
+                break
+            time.sleep(0.05)
 
     # -- the work
     def _changed(self) -> None:
@@ -786,7 +812,9 @@ class TorrentTask:
                     self._save_resume(h, 10)
                 self._changed()
                 self._stop.wait(WORK_ROUNDS)
-            self._save_resume(h, 15)
+            self._save_resume(h, 30, flush=True)
+            closing, h = h, None
+            self._close(s, closing, self)
             if self._stop.is_set():
                 self.status = Status.PAUSED
             else:
@@ -804,15 +832,8 @@ class TorrentTask:
             self.speed = self.upload_speed = 0.0
             self.peers = 0
             self.connection_note = ""
-            if h is not None and s is not None:
-                with s.lock:
-                    key = _Session.key(h)
-                    if s.tasks.get(key) is self:
-                        del s.tasks[key]
-                try:
-                    s.ses.remove_torrent(h)  # (the files stay: nothing is shared after it ends)
-                except Exception:
-                    pass
+            if h is not None and s is not None:  # (stopped by an error)
+                self._close(s, h, self)
             self._changed()
             if self.status in (Status.COMPLETED, Status.ERROR, Status.PAUSED) and self.on_done:
                 try:
