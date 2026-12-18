@@ -233,7 +233,9 @@ class FlowMenu:
                                 width=2 if col == 0 else 0)
                 cell.grid(row=i, column=col, sticky="nsew")
                 if not off:
-                    cell.bind("<Enter>", lambda _e, n=i: self._hover(n))
+                    # (Motion, not Enter: a menu that opens under a resting mouse keeps the
+                    # keyboard's choice)
+                    cell.bind("<Motion>", lambda _e, n=i: self._hover(n))
                     cell.bind("<ButtonRelease-1>", lambda _e, n=i: self._click(n))
                 cells.append(cell)
             self._rows.append(cells)
@@ -289,6 +291,9 @@ class FlowMenu:
             self._paint(i, True)
 
     def _hover(self, i) -> None:
+        if i == self.active and (self._job is not None or self.child is not None
+                                 or self.entries[i]["type"] != "cascade"):
+            return  # (the mouse moving inside the same row)
         self._set_active(i)
         if self._job is not None:
             self.win.after_cancel(self._job)

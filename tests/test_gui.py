@@ -671,6 +671,9 @@ class GuiTests(unittest.TestCase):
         sub = gear.entries[speed]["menu"]
         self.assertTrue(sub.is_open())
         self.assertEqual(sub.active, 0)
+        sub._rows[-1][1].event_generate("<Enter>")  # opened under a resting mouse (Windows CI)
+        pump(app, 0.1)
+        self.assertEqual(sub.active, 0)
         marks = [cells[0].cget("text") for cells in sub._rows if cells]
         self.assertEqual(marks[:3], ["", "●", ""])
         gear.win.event_generate("<Left>")  # back to the first menu
