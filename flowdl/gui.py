@@ -3010,7 +3010,11 @@ class App(tk.Tk):
         self.tree.bind("<Delete>", lambda _e: self._remove())
         self.tree.bind("<Control-a>", lambda _e: (self._select_all(), "break")[1])
         self.tree.bind("<Control-A>", lambda _e: (self._select_all(), "break")[1])
-        self.tree.bind("<Button-3>", self._context_menu)
+        # Right button: a click opens the menu (on release); pressed and dragged, it selects every
+        # row it passes over (as in Explorer), then the menu is for all of them.
+        self.tree.bind("<ButtonPress-3>", lambda e: self._band_start(e, 3))
+        self.tree.bind("<B3-Motion>", self._band_motion)
+        self.tree.bind("<ButtonRelease-3>", self._band_end)
         self.tree.bind("<Button-2>", self._context_menu)
         # Order of the queue: drag rows with the mouse, or Ctrl+arrows / Ctrl+Home / Ctrl+End
         self.tree.bind("<ButtonPress-1>", self._drag_start, add="+")
@@ -3738,8 +3742,83 @@ class App(tk.Tk):
 
     def _drag_start(self, event) -> None:
         self._drag = {"row": self.tree.identify_row(event.y), "y": event.y, "moving": False}
+        if not self._drag["row"] and getattr(event, "x", None) is not None \
+                and self.tree.identify_region(event.x, event.y) not in ("heading", "separator"):
+            self._band_start(event, 1)  # (from the empty space under the rows: select by dragging)
+
+    # -- selecting by dragging (a "rubber band", as in Explorer)
+    def _row_at(self, y: int):
+        """The row under ``y``; above the rows: the first one shown; under them: the last one
+        shown (when the pointer leaves the list) or the last of all (the empty space)."""
+        row = self.tree.identify_row(y)
+        if row:
+            return row
+        kids = self.tree.get_children()
+        if not kids:
+            return None
+        if y <= 0 or self.tree.identify_region(1, y) == "heading":
+            return next((r for t in range(max(y, 0), 120, 2) if (r := self.tree.identify_row(t))), kids[0])
+        h = self.tree.winfo_height()
+        return (self.tree.identify_row(h - 3) if y >= h else None) or kids[-1]
+
+    def _band_start(self, event, button: int) -> None:
+        if self.tree.identify_region(getattr(event, "x", 0), event.y) in ("heading", "separator"):
+            self._band = None
+            return
+        ctrl = bool(getattr(event, "state", 0) & 0x4)
+        self._band = {"row": self._row_at(event.y), "y": event.y, "moved": False, "button": button,
+                      "keep": tuple(self.tree.selection()) if ctrl else (), "last_y": event.y}
+
+    def _band_motion(self, event) -> None:
+        b = getattr(self, "_band", None)
+        if not b or not b["row"]:
+            return
+        b["last_y"] = event.y
+        if not b["moved"]:
+            if abs(event.y - b["y"]) < 5:
+                return
+            b["moved"] = True
+            self._band_scroll()
+        self._band_select(event.y)
+
+    def _band_select(self, y: int) -> None:
+        b = self._band
+        kids = self.tree.get_children()
+        cur = self._row_at(y)
+        if not cur or b["row"] not in kids:
+            return
+        i, j = sorted((kids.index(b["row"]), kids.index(cur)))
+        rows = list(dict.fromkeys((*b["keep"], *kids[i:j + 1])))
+        if tuple(self.tree.selection()) != tuple(rows):
+            self.tree.selection_set(rows)
+
+    def _band_scroll(self) -> None:
+        """While the pointer is held at the top or bottom edge, the list keeps scrolling."""
+        b = getattr(self, "_band", None)
+        if not b or not b["moved"]:
+            return
+        y, h = b["last_y"], self.tree.winfo_height()
+        kids = self.tree.get_children()
+        bbox = self.tree.bbox(kids[0]) if kids else None
+        head = 24 if not bbox else max(bbox[1], 0)
+        step = 1 if y > h - 8 else -1 if y < head + 4 else 0
+        if step:
+            self.tree.yview_scroll(step, "units")
+            self._band_select(y)
+        self.after(60, self._band_scroll)
+
+    def _band_end(self, event) -> None:
+        b, self._band = getattr(self, "_band", None), None
+        if b and b["button"] == 3:
+            if b["moved"]:
+                if self.tree.selection():
+                    self._show_menu(event)
+            else:
+                self._context_menu(event)
 
     def _drag_motion(self, event) -> None:
+        if getattr(self, "_band", None):
+            return self._band_motion(event)
         d = getattr(self, "_drag", None)
         if not d or not d["row"]:
             return
@@ -3752,6 +3831,9 @@ class App(tk.Tk):
                 self.tree.see(target)
 
     def _drag_end(self, event) -> None:
+        if getattr(self, "_band", None):
+            self._band_end(event)
+            return
         d, self._drag = getattr(self, "_drag", None), None
         if not d or not d["moving"]:
             return
@@ -3790,10 +3872,13 @@ class App(tk.Tk):
         if row:
             if row not in self.tree.selection():
                 self.tree.selection_set(row)
-            self._fill_queue_menu()
-            n = len(self.tree.selection())
-            self.ctx.entryconfigure(self.ctx.index("end"), label=f"Excluir {n} downloads" if n > 1 else "Excluir")
-            self.ctx.tk_popup(event.x_root, event.y_root)
+            self._show_menu(event)
+
+    def _show_menu(self, event) -> None:
+        self._fill_queue_menu()
+        n = len(self.tree.selection())
+        self.ctx.entryconfigure(self.ctx.index("end"), label=f"Excluir {n} downloads" if n > 1 else "Excluir")
+        self.ctx.tk_popup(event.x_root, event.y_root)
 
     def _on_filter(self, _event=None) -> None:
         sel = self.side.selection()

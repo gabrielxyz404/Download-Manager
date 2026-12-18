@@ -410,6 +410,51 @@ class GuiTests(unittest.TestCase):
         app._drag_end(type("E", (), {"y": bx[1] + bx[3] - 2})())
         self.assertEqual(app.tree.get_children()[-1], first)
 
+    def test_drag_to_select_like_explorer(self):
+        """Right button pressed and dragged over rows selects them all (the menu then is for all
+        of them); from the empty space under the rows the left button does the same."""
+        app = self.open_app()
+        for i in range(5):
+            app.add_download(self.base + f"/sel{i}.bin", self.dl, 2, start=False)
+        pump(app, 0.3)
+        app.update()
+        kids = app.tree.get_children()
+        mid = lambda r: app.tree.bbox(r)[1] + app.tree.bbox(r)[3] // 2
+        E = lambda y, **kw: type("E", (), {"x": 30, "y": y, "x_root": 300, "y_root": 300, "state": 0, **kw})()
+        app.tree.event_generate("<ButtonPress-3>", x=30, y=mid(kids[1]))
+        app.tree.event_generate("<B3-Motion>", x=30, y=mid(kids[2]))
+        app.tree.event_generate("<B3-Motion>", x=30, y=mid(kids[3]))
+        self.assertEqual(app.tree.selection(), kids[1:4])
+        app.tree.event_generate("<B3-Motion>", x=30, y=mid(kids[2]))  # back up: only what it covers
+        self.assertEqual(app.tree.selection(), kids[1:3])
+        app.tree.event_generate("<ButtonRelease-3>", x=30, y=mid(kids[2]), rootx=300, rooty=300)
+        pump(app, 0.1)
+        self.assertTrue(app.ctx.is_open())
+        self.assertEqual(app.ctx.entrycget("end", "label"), "Excluir 2 downloads")
+        app.ctx.close()
+        # a plain right click still opens the menu for that row
+        app._band_start(E(mid(kids[4])), 3)
+        app._band_end(E(mid(kids[4])))
+        pump(app, 0.1)
+        self.assertEqual(app.tree.selection(), (kids[4],))
+        self.assertTrue(app.ctx.is_open())
+        app.ctx.close()
+        # Ctrl: added to what was selected
+        app._band_start(E(mid(kids[0]), state=0x4), 3)
+        app._band_motion(E(mid(kids[1])))
+        self.assertEqual(set(app.tree.selection()), {kids[4], kids[0], kids[1]})
+        app._band_end(E(mid(kids[1])))
+        app.ctx.close()
+        # left button from the empty space under the last row, up to the 4th row
+        below = app.tree.bbox(kids[-1])[1] + app.tree.bbox(kids[-1])[3] + 10
+        self.assertLess(below, app.tree.winfo_height())
+        app._drag_start(E(below))
+        app._drag_motion(E(mid(kids[3])))
+        app._drag_end(E(mid(kids[3])))
+        self.assertEqual(app.tree.selection(), kids[3:])
+        self.assertEqual(list(app.tree.get_children()), list(kids))  # nothing was reordered
+        self.assertIsNone(app._band)
+
     def test_several_links_window(self):
         app = self.open_app()
         dlg = self.gui.BatchDialog(app)

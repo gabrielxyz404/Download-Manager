@@ -1,5 +1,13 @@
 # Novidades do Flow Downloads
 
+## 0.9.34
+
+**Escolher vários downloads arrastando o rato, como no Explorador do Windows**
+- Carrega no **botão direito**, arrasta por cima das linhas e solta: ficam todas escolhidas e abre o menu para elas (Excluir N downloads, Pausar, Mover para fila...).
+- Com o **botão esquerdo**, arrasta a partir do espaço vazio por baixo da lista.
+- Com **Ctrl**, junta à escolha que já tinhas. Ao chegar ao fundo ou ao topo da lista, ela anda sozinha.
+- Arrastar uma linha com o botão esquerdo continua a mudar a ordem da fila. Um clique simples com o botão direito abre o menu como antes.
+
 ## 0.9.33
 
 **Correções de segurança** (depois de uma auditoria de segurança à app e à extensão)
