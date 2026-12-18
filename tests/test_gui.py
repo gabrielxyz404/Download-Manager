@@ -599,6 +599,112 @@ class GuiTests(unittest.TestCase):
             shown = [app.tree.item(i)["values"][0] for i in app.tree.get_children()]
             self.assertEqual(shown, expected, item)
 
+    def test_remove_many_finished_at_once(self):
+        app = self.open_app()
+        for name in ("um.bin", "dois.bin", "tres.bin"):
+            app.add_download(f"{self.base}/{name}", self.dl, 2)
+        tasks = list(self.svc.manager.tasks)
+        self.assertTrue(pump(app, 30, lambda: all(t.status == "Concluído" for t in tasks)))
+        paths = [t.path for t in tasks]
+        app.side.selection_set("finished")  # "Concluídos" + Ctrl+A + Del
+        pump(app, 0.3)
+        app.tree.focus_set()
+        app.tree.event_generate("<Control-a>")
+        pump(app, 0.5)
+        self.assertEqual(set(app.tree.selection()), {t.id for t in tasks})
+        self.assertEqual(app.details.name.cget("text"), "3 downloads selecionados")
+        self.assertEqual(app.details.primary.cget("text"), "✕ Excluir 3")
+        with mock.patch.object(self.gui.messagebox, "askyesno", return_value=False):
+            app.details.primary.invoke()
+        self.assertEqual(len(self.svc.manager.tasks), 3)  # "Não" keeps them
+        with mock.patch.object(self.gui.messagebox, "askyesno", return_value=True) as ask:
+            app.details.primary.invoke()
+        self.assertIn("3 download(s)", ask.call_args[0][1])
+        pump(app, 0.3)
+        self.assertEqual(self.svc.manager.tasks, [])
+        self.assertEqual(app.tree.get_children(), ())
+        self.assertTrue(all(os.path.exists(p) for p in paths))  # the files stay on the disk
+        self.assertEqual(app.details.task, None)
+        # "Remover concluídos da lista" (⚙ > Downloads, or the right-click menu)
+        for name in ("quatro.bin", "cinco.bin"):
+            app.add_download(f"{self.base}/{name}", self.dl, 2)
+        more = list(self.svc.manager.tasks)
+        self.assertTrue(pump(app, 30, lambda: all(t.status == "Concluído" for t in more)))
+        with mock.patch.object(self.gui.messagebox, "askyesno", return_value=True) as ask:
+            app.ctx.invoke("Remover concluídos da lista...")
+        self.assertIn("2 download(s)", ask.call_args[0][1])
+        self.assertEqual(self.svc.manager.tasks, [])
+        with mock.patch.object(self.gui.messagebox, "showinfo") as info:
+            app._clear_finished()  # nothing left: says so
+        info.assert_called_once()
+
+    def test_themed_menu(self):
+        app = self.open_app()
+        gear = app.gear_menu
+        for theme in ("escuro", "claro"):
+            app.theme_var.set(theme)
+            app._choose_theme()
+            app._show_gear()
+            pump(app, 0.2)
+            self.assertTrue(gear.is_open())
+            look = self.gui.THEMES[theme]
+            self.assertEqual(gear.win.cget("background"), look["border"])
+            labels = [cells[-3].cget("text") for cells in gear._rows if cells]
+            self.assertIn("Velocidade", labels)
+            self.assertIn("Ajuda", labels)
+            b = app.gear_button  # its right edge under the ⚙ button, inside the screen
+            right = gear.win.winfo_rootx() + gear.win.winfo_reqwidth()
+            self.assertLessEqual(abs(right - (b.winfo_rootx() + b.winfo_width())), 3)
+            gear.win.event_generate("<Escape>")
+            pump(app, 0.1)
+            self.assertFalse(gear.is_open())
+        # keyboard: down to "Velocidade", right opens it, the option chosen has its mark
+        app.mode_var.set("normal")
+        app._show_gear()
+        pump(app, 0.1)
+        speed = gear.index("Velocidade")
+        for _ in range(len([e for e in gear.entries[:speed + 1] if e["type"] != "separator"])):
+            gear.win.event_generate("<Down>")
+        self.assertEqual(gear.active, speed)
+        gear.win.event_generate("<Right>")
+        pump(app, 0.2)
+        sub = gear.entries[speed]["menu"]
+        self.assertTrue(sub.is_open())
+        self.assertEqual(sub.active, 0)
+        marks = [cells[0].cget("text") for cells in sub._rows if cells]
+        self.assertEqual(marks[:3], ["", "●", ""])
+        gear.win.event_generate("<Left>")  # back to the first menu
+        pump(app, 0.1)
+        self.assertFalse(sub.is_open())
+        self.assertTrue(gear.is_open())
+        # the mouse: over "Velocidade" opens it; a click on "Baixa" chooses it and closes all
+        gear._hover(speed)
+        pump(app, 0.4)
+        self.assertTrue(sub.is_open())
+        with mock.patch.object(app, "_speed_mode") as mode:
+            sub._click(2)
+            pump(app, 0.2)
+        mode.assert_called_once_with("low")
+        self.assertFalse(gear.is_open() or sub.is_open())
+        # a click outside closes it
+        app._show_gear()
+        pump(app, 0.1)
+        gear._press(type("E", (), {"x_root": 1, "y_root": 1})())
+        self.assertFalse(gear.is_open())
+        # right-click menu: says how many it deletes
+        app.add_download(self.base + "/a.bin", self.dl, 2)
+        app.add_download(self.base + "/b.bin", self.dl, 2)
+        pump(app, 0.3)
+        app.tree.selection_set(app.tree.get_children())
+        pump(app, 0.1)
+        first = app.tree.get_children()[0]
+        x, y, _w, h = app.tree.bbox(first)
+        app._context_menu(type("E", (), {"x": x + 5, "y": y + h // 2, "x_root": 300, "y_root": 300})())
+        pump(app, 0.1)
+        self.assertTrue(app.ctx.is_open())
+        self.assertEqual(app.ctx.entrycget("end", "label"), "Excluir 2 downloads")
+        app.ctx.close()
+
     def test_looks_and_columns(self):
         app = self.open_app()
         style = self.gui.ttk.Style(app)

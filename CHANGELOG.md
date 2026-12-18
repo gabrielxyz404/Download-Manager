@@ -1,5 +1,19 @@
 # Novidades do Flow Downloads
 
+## 0.9.31
+
+**Apagar vários downloads de uma vez**
+- Escolhe vários na lista com Ctrl+clique ou Shift+clique, ou todos com **Ctrl+A**, e carrega em Delete. Dica: clica em **Concluídos** na barra do lado, depois Ctrl+A e Delete.
+- Com vários escolhidos, o painel do lado diz quantos são (concluídos, a baixar, pausados, tamanho total) e tem um botão **Excluir N**. Também tem Pausar e Retomar para todos.
+- Se só escolheste downloads concluídos, a pergunta é só uma: tirar da lista (os arquivos continuam no disco).
+- **Remover concluídos da lista** agora também está no menu do botão direito, e pede confirmação a dizer quantos são.
+
+**Novo menu ⚙ e novo menu do botão direito**
+- Desenhados pela própria app com as cores do tema claro ou escuro: sem as bordas grossas do Windows, com linhas mais espaçadas, uma faixa por baixo do rato, os atalhos em cinzento e › nos submenus.
+- O menu ⚙ ficou mais curto: **Velocidade** junta o modo de velocidade, o limitador e os limites por site, e **Ajuda** junta atualizações, extensão, relatório e Sobre.
+- Funciona com o teclado: setas, Enter e Esc.
+- Corrigido: no modo de velocidade, “Máxima” não aparecia escolhida quando nunca tinhas mudado o modo.
+
 ## 0.9.30
 
 **Novo: torrents** (links magnet e ficheiros `.torrent`).

@@ -91,6 +91,316 @@ def theme_name(settings) -> str:
     return name if name in ("claro", "escuro") else "claro"
 
 
+class FlowMenu:
+    """The app's own popup menu, in the theme's colours: roomy rows, a band under the mouse,
+    shortcuts in grey, ✓ / ● for options and › for submenus (tk.Menu on Windows keeps its
+    thick borders and bold text whatever colours it is given). It speaks the part of tk.Menu
+    the app uses, so menus are still built with add_command / add_cascade / ...; the window
+    itself is only made while the menu is open."""
+
+    opened = None  # the menu on screen (one at a time)
+
+    def __init__(self, master, tearoff: bool = False):
+        self.master = master
+        self.entries: list[dict] = []
+        self.win = None
+        self.parent = None  # the menu that opened this one (submenus)
+        self.child = None
+        self.active = None
+        self._rows: list = []
+        self._job = None
+
+    # --- tk.Menu's calls
+    def add_command(self, label="", command=None, accelerator="", state="normal") -> None:
+        self.entries.append(dict(type="command", label=label, command=command, accelerator=accelerator,
+                                 state=state))
+
+    def add_separator(self) -> None:
+        self.entries.append(dict(type="separator", label="", state="disabled"))
+
+    def add_cascade(self, label="", menu=None, state="normal") -> None:
+        self.entries.append(dict(type="cascade", label=label, menu=menu, state=state, accelerator=""))
+
+    def add_radiobutton(self, label="", value=None, variable=None, command=None, state="normal") -> None:
+        self.entries.append(dict(type="radiobutton", label=label, value=value, variable=variable,
+                                 command=command, state=state, accelerator=""))
+
+    def add_checkbutton(self, label="", variable=None, command=None, state="normal") -> None:
+        self.entries.append(dict(type="checkbutton", label=label, variable=variable, command=command,
+                                 state=state, accelerator=""))
+
+    def index(self, what):
+        if what == "end":
+            return len(self.entries) - 1 if self.entries else None
+        if isinstance(what, str) and not what.isdigit():
+            return next((i for i, e in enumerate(self.entries) if e["label"] == what), None)
+        return int(what)
+
+    def delete(self, first, last=None) -> None:
+        a, b = self.index(first), self.index(first if last is None else last)
+        if a is not None and b is not None:
+            del self.entries[a:b + 1]
+
+    def type(self, i) -> str:
+        return self.entries[self.index(i)]["type"]
+
+    def entrycget(self, i, option):
+        return self.entries[self.index(i)].get(option, "")
+
+    def entryconfigure(self, i, **options) -> None:
+        self.entries[self.index(i)].update(options)
+
+    def configure(self, **_options) -> None:
+        """(colours come from the app's theme each time it opens)"""
+
+    def invoke(self, i) -> None:
+        e = self.entries[self.index(i)]
+        if e.get("state") != "disabled" and e["type"] not in ("separator", "cascade"):
+            self._run(e)
+
+    def is_open(self) -> bool:
+        return self.win is not None
+
+    def tk_popup(self, x: int, y: int, right: bool = False) -> None:
+        """Open at (x, y); right=True puts its right edge there (the ⚙ button)."""
+        if FlowMenu.opened is not None:
+            FlowMenu.opened.close()
+        FlowMenu.opened = self
+        self._post(x, y, None, right)
+
+    def close(self) -> None:
+        root = self
+        while root.parent is not None:
+            root = root.parent
+        try:
+            if root.win is not None:
+                root.win.grab_release()
+        except tk.TclError:
+            pass
+        root._destroy()
+        if FlowMenu.opened is root:
+            FlowMenu.opened = None
+
+    # --- drawing
+    def _app(self):
+        w = self.master
+        while w is not None and not hasattr(w, "colors"):
+            w = getattr(w, "master", None)
+        return w
+
+    def _post(self, x: int, y: int, parent, right: bool = False) -> None:
+        app = self._app()
+        c = app.colors
+        self.parent, self.active, self.child = parent, None, None
+        bg = c["head"] if c is THEMES["escuro"] else c["field"]
+        self._bg, self._hover_bg = bg, c["sel"]
+        win = self.win = tk.Toplevel(parent.win if parent else app)
+        win.withdraw()
+        win.overrideredirect(True)
+        try:
+            win.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        win.configure(background=c["border"])  # a 1-pixel frame
+        body = tk.Frame(win, background=bg, padx=5, pady=5)
+        body.pack(padx=1, pady=1)
+        body.columnconfigure(1, weight=1)
+        self._rows = []
+        marks = any(e["type"] in ("radiobutton", "checkbutton") for e in self.entries)  # (else no ✓ column)
+        for i, e in enumerate(self.entries):
+            if e["type"] == "separator":
+                tk.Frame(body, background=c["border"], height=1).grid(row=i, column=0, columnspan=4,
+                                                                       sticky="ew", padx=10, pady=4)
+                self._rows.append(None)
+                continue
+            off = e.get("state") == "disabled"
+            mark = ""
+            var = e.get("variable")
+            if var is not None:
+                try:
+                    on = var.get() == e["value"] if e["type"] == "radiobutton" else bool(var.get())
+                except tk.TclError:
+                    on = False
+                mark = ("●" if e["type"] == "radiobutton" else "✓") if on else ""
+            texts = (mark, e["label"], e.get("accelerator") or "", "›" if e["type"] == "cascade" else "")
+            colors = (c["fg"], c["muted"] if off else c["fg"], c["muted"], c["muted"])
+            cells = []
+            for col, (text, fg) in enumerate(zip(texts, colors)):
+                if col == 0 and not marks:
+                    continue
+                cell = tk.Label(body, text=text, background=bg, foreground=fg, anchor="e" if col == 2 else "w",
+                                padx=(8, 6 if marks else 12, 14, 8)[col], pady=5, borderwidth=0,
+                                width=2 if col == 0 else 0)
+                cell.grid(row=i, column=col, sticky="nsew")
+                if not off:
+                    cell.bind("<Enter>", lambda _e, n=i: self._hover(n))
+                    cell.bind("<ButtonRelease-1>", lambda _e, n=i: self._click(n))
+                cells.append(cell)
+            self._rows.append(cells)
+        win.update_idletasks()
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        if right:
+            x -= w
+        if parent is not None and x + w > sw:  # no room on the right: open on the left
+            x = parent.win.winfo_rootx() - w + 2
+        x = max(0, min(x, sw - w - 2))
+        y = max(0, min(y, sh - h - 2))
+        win.geometry(f"+{x}+{y}")
+        win.deiconify()
+        win.lift()
+        if parent is None:
+            for key, fn in (("<Escape>", self._key_escape), ("<Up>", lambda: self._key_move(-1)),
+                            ("<Down>", lambda: self._key_move(1)), ("<Right>", self._key_right),
+                            ("<Left>", self._key_left), ("<Return>", self._key_enter),
+                            ("<KP_Enter>", self._key_enter), ("<space>", self._key_enter)):
+                win.bind(key, lambda _e, f=fn: (f(), "break")[1])
+            win.bind("<ButtonPress>", self._press)
+            win.bind("<FocusOut>", lambda _e: win.after(80, self._focus_check))
+            try:
+                win.focus_force()
+                win.grab_set()  # a click anywhere else in the app closes the menu
+            except tk.TclError:
+                pass
+
+    def _destroy(self) -> None:
+        if self.child is not None:
+            self.child._destroy()
+            self.child = None
+        if self._job is not None and self.win is not None:
+            self.win.after_cancel(self._job)
+        self._job = None
+        if self.win is not None:
+            try:
+                self.win.destroy()
+            except tk.TclError:
+                pass
+        self.win, self.active, self._rows = None, None, []
+
+    def _paint(self, i, on: bool) -> None:
+        cells = self._rows[i] if i is not None and i < len(self._rows) else None
+        for cell in cells or ():
+            cell.configure(background=self._hover_bg if on else self._bg)
+
+    def _set_active(self, i) -> None:
+        if i != self.active:
+            self._paint(self.active, False)
+            self.active = i
+            self._paint(i, True)
+
+    def _hover(self, i) -> None:
+        self._set_active(i)
+        if self._job is not None:
+            self.win.after_cancel(self._job)
+            self._job = None
+        e = self.entries[i]
+        if self.child is not None and self.child is not e.get("menu"):
+            self._close_child()
+        if e["type"] == "cascade":
+            self._job = self.win.after(150, lambda: self._open_child(i))
+
+    def _click(self, i, keyboard: bool = False) -> None:
+        e = self.entries[i]
+        if e.get("state") == "disabled":
+            return
+        if e["type"] == "cascade":
+            self._open_child(i, keyboard)
+            return
+        app = self._app()
+        self.close()
+        app.after_idle(lambda: self._run(e))  # (the menu is gone before a window opens)
+
+    def _run(self, e) -> None:
+        var = e.get("variable")
+        if e["type"] == "radiobutton" and var is not None:
+            var.set(e["value"])
+        elif e["type"] == "checkbutton" and var is not None:
+            var.set(not var.get())
+        if e.get("command"):
+            e["command"]()
+
+    def _open_child(self, i, keyboard: bool = False) -> None:
+        self._job = None
+        menu = self.entries[i].get("menu")
+        if menu is None or self.win is None:
+            return
+        if self.child is not menu:
+            self._close_child()
+            cells = self._rows[i]
+            menu._post(self.win.winfo_rootx() + self.win.winfo_width() - 2, cells[0].winfo_rooty() - 6, self)
+            self.child = menu
+        if keyboard and menu.active is None:
+            menu._key_move_here(1)
+
+    def _close_child(self) -> None:
+        if self.child is not None:
+            self.child._destroy()
+            self.child = None
+
+    def _deepest(self):
+        m = self
+        while m.child is not None and m.child.win is not None:
+            m = m.child
+        return m
+
+    def _inside(self, widget) -> bool:
+        path, mine = str(widget), str(self.win)
+        return path == mine or path.startswith(mine + ".")
+
+    def _press(self, event) -> None:
+        try:
+            target = self.win.winfo_containing(event.x_root, event.y_root)
+        except (tk.TclError, KeyError):
+            target = None
+        if target is None or not self._inside(target):
+            self.close()
+
+    def _focus_check(self) -> None:
+        if self.win is None:
+            return
+        try:
+            focus = self.win.focus_get()
+        except (tk.TclError, KeyError):
+            focus = None
+        if focus is None or not self._inside(focus):
+            self.close()
+
+    # --- keyboard (the keys go to the first menu; they act on the deepest one open)
+    def _key_move_here(self, step: int) -> None:
+        usable = [i for i, e in enumerate(self.entries) if e["type"] != "separator" and e.get("state") != "disabled"]
+        if not usable:
+            return
+        if self.active not in usable:
+            self._set_active(usable[0] if step > 0 else usable[-1])
+        else:
+            self._set_active(usable[(usable.index(self.active) + step) % len(usable)])
+
+    def _key_move(self, step: int) -> None:
+        self._deepest()._key_move_here(step)
+
+    def _key_right(self) -> None:
+        m = self._deepest()
+        if m.active is not None and m.entries[m.active]["type"] == "cascade":
+            m._open_child(m.active, keyboard=True)
+
+    def _key_left(self) -> None:
+        m = self._deepest()
+        if m.parent is not None:
+            m.parent._close_child()
+
+    def _key_enter(self) -> None:
+        m = self._deepest()
+        if m.active is not None:
+            m._click(m.active, keyboard=True)
+
+    def _key_escape(self) -> None:
+        m = self._deepest()
+        if m.parent is not None:
+            m.parent._close_child()
+        else:
+            self.close()
+
+
 def open_path(path: str) -> None:
     if sys.platform.startswith("win"):
         os.startfile(path)  # type: ignore[attr-defined]
@@ -1854,6 +2164,9 @@ class DetailsPanel(ttk.Frame):
         t, app = self.task, self.app
         if t is None or not self.app.settings.show_details:
             return
+        if isinstance(t, tuple):
+            self._refresh_many(t)
+            return
         if t not in app.manager.tasks:
             self.show(None)
             return
@@ -1927,6 +2240,36 @@ class DetailsPanel(ttk.Frame):
             self._draw_map(t)
         else:
             self.map_box.pack_forget()
+
+    def _refresh_many(self, tasks) -> None:
+        """Several rows chosen (Ctrl/Shift+clique, Ctrl+A): what they hold, and one button for all."""
+        app = self.app
+        alive = {id(x) for x in app.manager.tasks}
+        tasks = [t for t in tasks if id(t) in alive]
+        if not tasks:
+            self.show(None)
+            return
+        n = len(tasks)
+        done = sum(t.status == Status.COMPLETED for t in tasks)
+        running = sum(t.is_running() for t in tasks)
+        stopped = sum(t.status in (Status.PAUSED, Status.ERROR) for t in tasks)
+        size = sum(t.size or 0 for t in tasks)
+        got = sum(min(t.downloaded, t.size) if t.size else 0 for t in tasks)
+        self.name.configure(text=f"{n} downloads selecionados")
+        self.url.configure(text="Ctrl+clique ou Shift+clique escolhe mais · Ctrl+A escolhe todos")
+        self.bar["value"] = got * 1000 / size if size else 0
+        rows = [(label, str(count)) for label, count in (("Concluídos", done), ("A baixar", running),
+                                                         ("Pausados", stopped),
+                                                         ("Na fila", n - done - running - stopped)) if count]
+        rows.append(("Tamanho", format_size(size) if size else "desconhecido"))
+        self._set_rows(rows)
+        buttons = [(f"✕ Excluir {n}", app._remove)]
+        if running:
+            buttons.append(("॥ Pausar", app._pause))
+        if n - done - running:
+            buttons.append(("▶ Retomar", app._resume))
+        self._buttons(buttons)
+        self.map_box.pack_forget()
 
     def _draw_map(self, t) -> None:
         """Each cell is a slice of the file: filled when downloaded, grey while it is being
@@ -2142,7 +2485,7 @@ class SettingsDialog(tk.Toplevel):
         elif section == "Velocidade":
             limit = f"{st.global_limit_kb} KB/s" if st.global_limit_kb else "sem limite"
             self._head("Modo de velocidade", first=True)
-            self.speed_mode = tk.StringVar(value=st.speed_mode)
+            self.speed_mode = tk.StringVar(value=st.speed_mode or "max")
             for value, text in (("max", "Máxima (sem limite)"), ("normal", f"Normal ({limit})"),
                                 ("low", f"Baixa ({st.low_limit_kb} KB/s, até {st.low_connections} ligações por download)")):
                 ttk.Radiobutton(self.page, text=text, value=value, variable=self.speed_mode,
@@ -2432,13 +2775,7 @@ class App(tk.Tk):
         self.autostart_var = tk.BooleanVar(value=autostart.supported() and autostart.is_enabled())
         self.theme_var = tk.StringVar(value=self._theme_choice())
 
-        gear = self.gear_menu = tk.Menu(self, tearoff=False)
-        gear.add_command(label="Configurações...", accelerator="Ctrl+,", command=self.open_settings)
-        looks = tk.Menu(gear, tearoff=False)
-        for value, label in (("auto", "Automático (como o Windows)"), ("claro", "Claro"), ("escuro", "Escuro")):
-            looks.add_radiobutton(label=label, value=value, variable=self.theme_var, command=self._choose_theme)
-        gear.add_cascade(label="Tema", menu=looks)
-        gear.add_separator()
+        gear = self.gear_menu = FlowMenu(self)
         gear.add_command(label="Adicionar URL...", accelerator="Ctrl+N", command=self.open_add_dialog)
         gear.add_command(label="Adicionar vários links...", accelerator="Ctrl+Shift+N",
                          command=lambda: BatchDialog(self))
@@ -2446,13 +2783,31 @@ class App(tk.Tk):
         gear.add_command(label="Baixar vídeo (YouTube, Instagram...)...", command=self.open_video_dialog)
         gear.add_command(label="Capturar arquivos de um site...", command=lambda: GrabberDialog(self))
         gear.add_separator()
-        dl = tk.Menu(gear, tearoff=False)
+        dl = FlowMenu(gear)
         dl.add_command(label="Retomar tudo", command=self.manager.resume_all)
         dl.add_command(label="Pausar tudo", command=self._pause_all)
         dl.add_separator()
-        dl.add_command(label="Remover concluídos da lista", command=self._clear_finished)
+        dl.add_command(label="Selecionar todos", accelerator="Ctrl+A", command=self._select_all)
+        dl.add_command(label="Remover concluídos da lista...", command=self._clear_finished)
         gear.add_cascade(label="Downloads", menu=dl)
-        cols = tk.Menu(gear, tearoff=False)
+        modes = FlowMenu(gear)
+        self.mode_var = tk.StringVar(value=getattr(self.settings, "speed_mode", "max") or "max")
+        for value, text in (("max", "Máxima (sem limite)"), ("normal", "Normal (o limite das Configurações)"),
+                            ("low", "Baixa (para jogar ou ver vídeos)")):
+            modes.add_radiobutton(label=text, value=value, variable=self.mode_var,
+                                  command=lambda: self._speed_mode(self.mode_var.get()))
+        modes.add_separator()
+        modes.add_command(label="Limitador de velocidade...", command=self._global_limit)
+        modes.add_command(label="Limites por site...", command=lambda: HostLimitsDialog(self))
+        gear.add_cascade(label="Velocidade", menu=modes)
+        gear.add_command(label="Agendador...", command=lambda: SchedulerDialog(self))
+        gear.add_command(label="Filas...", command=lambda: QueuesDialog(self))
+        gear.add_separator()
+        looks = FlowMenu(gear)
+        for value, label in (("auto", "Automático (como o Windows)"), ("claro", "Claro"), ("escuro", "Escuro")):
+            looks.add_radiobutton(label=label, value=value, variable=self.theme_var, command=self._choose_theme)
+        gear.add_cascade(label="Tema", menu=looks)
+        cols = FlowMenu(gear)
         self.col_vars = {}
         for key, (title, _w) in COLUMNS.items():
             var = tk.BooleanVar(value=key in self.settings.columns)
@@ -2460,31 +2815,22 @@ class App(tk.Tk):
             cols.add_checkbutton(label=title, variable=var, command=self._apply_columns,
                                  state="disabled" if key == "name" else "normal")
         gear.add_cascade(label="Colunas", menu=cols)
-        modes = tk.Menu(gear, tearoff=False)
-        self.mode_var = tk.StringVar(value=getattr(self.settings, "speed_mode", "max") or "max")
-        for value, text in (("max", "Máxima (sem limite)"), ("normal", "Normal (o limite das Configurações)"),
-                            ("low", "Baixa (para jogar ou ver vídeos)")):
-            modes.add_radiobutton(label=text, value=value, variable=self.mode_var,
-                                  command=lambda: self._speed_mode(self.mode_var.get()))
-        gear.add_cascade(label="Modo de velocidade", menu=modes)
-        self.menus.append(modes)
-        gear.add_command(label="Limitador de velocidade...", command=self._global_limit)
-        gear.add_command(label="Agendador...", command=lambda: SchedulerDialog(self))
-        gear.add_command(label="Filas...", command=lambda: QueuesDialog(self))
-        gear.add_command(label="Limites por site...", command=lambda: HostLimitsDialog(self))
-        gear.add_separator()
-        gear.add_command(label="Procurar atualizações...", command=self._check_updates)
-        gear.add_command(label="Exportar relatório (para pedir ajuda)...", command=self._export_report)
-        gear.add_command(label="Como instalar a extensão do navegador", command=self._extension_help)
-        gear.add_command(label="Sobre", command=lambda: messagebox.showinfo(
-            "Sobre", "Flow Downloads — gerenciador de downloads gratuito\n"
+        gear.add_command(label="Configurações...", accelerator="Ctrl+,", command=self.open_settings)
+        helpm = FlowMenu(gear)
+        helpm.add_command(label="Procurar atualizações...", command=self._check_updates)
+        helpm.add_command(label="Como instalar a extensão do navegador", command=self._extension_help)
+        helpm.add_command(label="Exportar relatório (para pedir ajuda)...", command=self._export_report)
+        helpm.add_separator()
+        helpm.add_command(label="Sobre o Flow Downloads", command=lambda: messagebox.showinfo(
+            "Sobre", f"Flow Downloads {_version()} — gerenciador de downloads gratuito\n"
                      "Downloads com várias conexões, retomada, agendador e integração com o navegador.",
             parent=self))
+        gear.add_cascade(label="Ajuda", menu=helpm)
         gear.add_separator()
         gear.add_command(label="Fechar janela (continua em segundo plano)", accelerator="Ctrl+W",
                          command=self.close_window)
         gear.add_command(label="Sair", accelerator="Ctrl+Q", command=self.quit_all)
-        self.menus += [gear, looks, dl, cols]
+        self.menus += [gear, looks, dl, cols, modes, helpm]
         self.bind_all("<Control-n>", lambda _e: self.open_add_dialog())
         self.bind_all("<Control-N>", lambda _e: BatchDialog(self))  # (Ctrl+Shift+N)
         self.bind_all("<Control-o>", lambda _e: self._open_torrent())
@@ -2498,7 +2844,8 @@ class App(tk.Tk):
 
     def _show_gear(self) -> None:
         b = self.gear_button
-        self.gear_menu.tk_popup(b.winfo_rootx() + b.winfo_width() - 260, b.winfo_rooty() + b.winfo_height() + 4)
+        self.gear_menu.tk_popup(b.winfo_rootx() + b.winfo_width(), b.winfo_rooty() + b.winfo_height() + 4,
+                                right=True)
 
     def open_settings(self, section: str = "Aparência") -> "SettingsDialog":
         for w in self.winfo_children():
@@ -2580,6 +2927,8 @@ class App(tk.Tk):
 
         self.tree.bind("<Double-1>", lambda _e: self._open_file())
         self.tree.bind("<Delete>", lambda _e: self._remove())
+        self.tree.bind("<Control-a>", lambda _e: (self._select_all(), "break")[1])
+        self.tree.bind("<Control-A>", lambda _e: (self._select_all(), "break")[1])
         self.tree.bind("<Button-3>", self._context_menu)
         self.tree.bind("<Button-2>", self._context_menu)
         # Order of the queue: drag rows with the mouse, or Ctrl+arrows / Ctrl+Home / Ctrl+End
@@ -2590,7 +2939,7 @@ class App(tk.Tk):
                            ("<Control-Home>", "top"), ("<Control-End>", "bottom")):
             self.tree.bind(key, lambda _e, w=where: (self._reorder(w), "break")[1])
 
-        self.ctx = tk.Menu(self, tearoff=False)
+        self.ctx = FlowMenu(self)
         self.ctx.add_command(label="Abrir", command=self._open_file)
         self.ctx.add_command(label="Abrir pasta", command=self._open_folder)
         self.ctx.add_command(label="▶ Ver enquanto baixa", command=self._watch)
@@ -2598,13 +2947,13 @@ class App(tk.Tk):
         self.ctx.add_command(label="Retomar", command=self._resume)
         self.ctx.add_command(label="Pausar", command=self._pause)
         self.ctx.add_command(label="Limitar velocidade...", command=self._task_limit)
-        order = tk.Menu(self.ctx, tearoff=False)
+        order = FlowMenu(self.ctx)
         for text, where, keys in (("Para o topo", "top", "Ctrl+Home"), ("Subir", "up", "Ctrl+↑"),
                                   ("Descer", "down", "Ctrl+↓"), ("Para o fim", "bottom", "Ctrl+End")):
             order.add_command(label=text, accelerator=keys, command=lambda w=where: self._reorder(w))
         self.ctx.add_cascade(label="Ordem na fila", menu=order)
         self.menus.append(order)
-        self.queue_menu = tk.Menu(self.ctx, tearoff=False)  # (filled when the menu opens)
+        self.queue_menu = FlowMenu(self.ctx)  # (filled when the menu opens)
         self.ctx.add_cascade(label="Mover para fila", menu=self.queue_menu)
         self.ctx.add_command(label="Copiar endereço", command=self._copy_url)
         self.ctx.add_command(label="Copiar diagnóstico", command=self._copy_diagnostic)
@@ -2612,7 +2961,9 @@ class App(tk.Tk):
         self.ctx.add_command(label="Atualizar link...", command=self._update_link)
         self.ctx.add_command(label="Baixar no navegador", command=self._to_browser)
         self.ctx.add_separator()
-        self.ctx.add_command(label="Excluir", command=self._remove)
+        self.ctx.add_command(label="Selecionar todos", accelerator="Ctrl+A", command=self._select_all)
+        self.ctx.add_command(label="Remover concluídos da lista...", command=self._clear_finished)
+        self.ctx.add_command(label="Excluir", accelerator="Del", command=self._remove)
         self.menus.append(self.ctx)
 
     NARROW = 1000  # below this width the list needs the room: the details panel steps aside
@@ -2681,9 +3032,12 @@ class App(tk.Tk):
             b.configure(text=text, style="PillOn.TButton" if key == self._filter else "Pill.TButton")
 
     def _shown_task(self):
+        """The download of the details panel; a tuple when several rows are chosen."""
         sel = self.tree.selection()
         if not sel:
             return None
+        if len(sel) > 1:
+            return tuple(self._selected()) or None
         return next((t for t in self.manager.tasks if t.id == sel[0]), None)
 
     def _to_browser(self) -> None:
@@ -2972,7 +3326,7 @@ class App(tk.Tk):
             if not self.settings.global_limit_kb:
                 mode = "max"
         self.service.apply_speed_mode(mode)
-        self.mode_var.set(self.settings.speed_mode)
+        self.mode_var.set(self.settings.speed_mode or "max")
         self.status_var.set({"max": "Velocidade máxima", "normal": f"Velocidade normal: {self.settings.global_limit_kb} KB/s",
                              "low": f"Velocidade baixa: {self.settings.low_limit_kb} KB/s"}[self.settings.speed_mode])
 
@@ -2992,7 +3346,7 @@ class App(tk.Tk):
             # (a limit set: the Normal mode, which uses it; none: Máxima)
             self.service.apply_speed_mode("normal" if kb else "max")
             if hasattr(self, "mode_var"):
-                self.mode_var.set(self.settings.speed_mode)
+                self.mode_var.set(self.settings.speed_mode or "max")
             self.status_var.set("Limite removido" if kb == 0 else f"Limite total: {kb} KB/s")
 
     def _task_limit(self) -> None:
@@ -3027,13 +3381,35 @@ class App(tk.Tk):
             t.pause()
 
     def _clear_finished(self) -> None:
-        for t in [t for t in self.manager.tasks if t.status == Status.COMPLETED]:
+        """Every finished download leaves the list at once (the files stay on the disk)."""
+        done = [t for t in self.manager.tasks if t.status == Status.COMPLETED]
+        if not done:
+            messagebox.showinfo("Remover concluídos", "Não há downloads concluídos na lista.", parent=self)
+            return
+        if not messagebox.askyesno(
+                "Remover concluídos", f"Tirar {len(done)} download(s) concluído(s) da lista?\n\n"
+                "Os arquivos continuam no disco.", parent=self):
+            return
+        for t in done:
             self.manager.remove(t)
         self._refresh(schedule=False)
+
+    def _select_all(self) -> None:
+        """Ctrl+A: every row shown (with the filter chosen: "Concluídos" + Ctrl+A + Del)."""
+        rows = self.tree.get_children()
+        self.tree.selection_set(rows)
+        self.tree.focus_set()
 
     def _remove(self) -> None:
         tasks = self._selected()
         if not tasks:
+            return
+        if all(t.status == Status.COMPLETED for t in tasks):  # nothing half-made to delete: one question
+            if messagebox.askyesno("Excluir", f"Tirar {len(tasks)} download(s) concluído(s) da lista?\n\n"
+                                   "Os arquivos continuam no disco.", parent=self):
+                for t in tasks:
+                    self.manager.remove(t)
+                self._refresh(schedule=False)
             return
         answer = messagebox.askyesnocancel(
             "Excluir", f"Excluir {len(tasks)} download(s) da lista?\n\n"
@@ -3317,6 +3693,8 @@ class App(tk.Tk):
             if row not in self.tree.selection():
                 self.tree.selection_set(row)
             self._fill_queue_menu()
+            n = len(self.tree.selection())
+            self.ctx.entryconfigure(self.ctx.index("end"), label=f"Excluir {n} downloads" if n > 1 else "Excluir")
             self.ctx.tk_popup(event.x_root, event.y_root)
 
     def _on_filter(self, _event=None) -> None:
@@ -3572,8 +3950,9 @@ class App(tk.Tk):
                 self.manager.save()  # keep progress in the list file
         total_speed = 0.0
         active = 0
-        if self.mode_var.get() != getattr(self.settings, "speed_mode", "max"):
-            self.mode_var.set(self.settings.speed_mode)  # (changed from the icon by the clock)
+        mode = getattr(self.settings, "speed_mode", "") or "max"  # ("" = never chosen: no limit)
+        if self.mode_var.get() != mode:
+            self.mode_var.set(mode)  # (changed from the icon by the clock)
         rules_now = repr(self.settings.categories)
         if rules_now != self._cat_rules:
             self._cat_rules, self._cat_cache = rules_now, {}
@@ -3639,8 +4018,9 @@ class App(tk.Tk):
                 self._build_pills()
             self._update_pills(counts)
         if self.details.task is not None or self.tree.selection():
-            if self.details.task is not self._shown_task():
-                self.details.show(self._shown_task())
+            shown = self._shown_task()
+            if self.details.task is not shown and not (isinstance(shown, tuple) and self.details.task == shown):
+                self.details.show(shown)
             else:
                 self.details.refresh()
 
