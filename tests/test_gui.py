@@ -708,6 +708,39 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(app.ctx.entrycget("end", "label"), "Excluir 2 downloads")
         app.ctx.close()
 
+    def test_list_says_why_a_download_stops(self):
+        app = self.open_app()
+        Handler.delay = 0.2
+        app.add_download(self.base + "/parado.bin", self.dl, 2)
+        task = self.svc.manager.tasks[0]
+        self.wait_status(task, "Baixando", 10)
+        self.select(task)
+        app._pause()
+        self.wait_status(task, "Pausado", 10)
+        pump(app, 1)
+        self.assertEqual(app.tree.item(task.id)["values"][3], "॥ Pausado")  # (no "Estado" column)
+        app.col_vars["status"].set(True)
+        app._apply_columns()
+        pump(app, 1)
+        self.assertEqual(app.tree.item(task.id)["values"][3], "")  # the column says it already
+        self.assertEqual(app.tree.item(task.id)["values"][6], "Pausado")
+        app.col_vars["status"].set(False)
+        app._apply_columns()
+        # check boxes: a ✓ image of the theme's colours, a gap before the text
+        imgs = app._check_images
+        n = imgs["on"].height()
+        self.assertGreater(imgs["on"].width(), n)
+        self.assertEqual("#%02x%02x%02x" % imgs["on"].get(0, 0), app.colors["accent"])
+        self.assertEqual(imgs["on"].transparency_get(n + 2, n // 2), True)
+        # the buttons with only an icon explain themselves
+        tips = [t for t in self.gui.Tip.__dict__ if t]  # (class exists)
+        self.assertTrue(tips)
+        tip = self.gui.Tip(app.gear_button, "Menu")
+        tip._show()
+        self.assertIsNotNone(tip.win)
+        tip._hide()
+        self.assertIsNone(tip.win)
+
     def test_looks_and_columns(self):
         app = self.open_app()
         style = self.gui.ttk.Style(app)

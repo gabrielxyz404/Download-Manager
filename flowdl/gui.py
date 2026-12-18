@@ -36,13 +36,13 @@ def is_video_site(url: str) -> bool:
     host = urllib.parse.urlparse(url).netloc.lower().split(":")[0]
     return any(host == d or host.endswith("." + d) for d in VIDEO_SITES)
 COLUMNS = {
-    "name": ("Arquivo", 200),
+    "name": ("Ficheiro", 200),
     "size": ("Tamanho", 80),
     "progress": ("Progresso", 140),
     "speed": ("Velocidade", 92),
     "eta": ("Restante", 78),
-    "conns": ("Conexões", 82),
-    "status": ("Status", 200),
+    "conns": ("Ligações", 82),
+    "status": ("Estado", 200),
     "category": ("Categoria", 95),
     "added": ("Adicionado", 115),
     "url": ("Endereço", 200),
@@ -54,14 +54,14 @@ COLUMNS = {
 # "muted" secondary text, "trough" the empty part of a bar.
 THEMES = {
     "claro": dict(label="Claro", bg="#ffffff", fg="#111111", field="#ffffff", head="#f5f5f5",
-                  border="#e6e6e6", sel="#ececec", selfg="#111111", hover="#f0f0f0", muted="#6e6e6e",
+                  border="#e6e6e6", sel="#d4d4d4", selfg="#111111", hover="#f0f0f0", muted="#6e6e6e",
                   sidebar="#f5f5f5", stripe="#fafafa", accent="#111111", accentfg="#ffffff",
-                  trough="#e8e8e8", partial="#9a9a9a",
+                  trough="#e8e8e8", partial="#808080", edge="#949494", menuhover="#f0f0f0",
                   done="#6e6e6e", error="#111111", paused="#111111"),
     "escuro": dict(label="Escuro", bg="#111111", fg="#eeeeee", field="#111111", head="#1a1a1a",
-                   border="#2a2a2a", sel="#262626", selfg="#ffffff", hover="#222222", muted="#9a9a9a",
+                   border="#2a2a2a", sel="#3a3a3a", selfg="#ffffff", hover="#222222", muted="#9a9a9a",
                    sidebar="#1a1a1a", stripe="#151515", accent="#f2f2f2", accentfg="#111111",
-                   trough="#2c2c2c", partial="#6e6e6e",
+                   trough="#2c2c2c", partial="#8c8c8c", edge="#6a6a6a", menuhover="#2a2a2a",
                    done="#9a9a9a", error="#eeeeee", paused="#eeeeee"),
 }
 THEMES["light"], THEMES["dark"] = THEMES["claro"], THEMES["escuro"]  # older settings / dialogs
@@ -193,7 +193,7 @@ class FlowMenu:
         c = app.colors
         self.parent, self.active, self.child = parent, None, None
         bg = c["head"] if c is THEMES["escuro"] else c["field"]
-        self._bg, self._hover_bg = bg, c["sel"]
+        self._bg, self._hover_bg = bg, c["menuhover"]
         win = self.win = tk.Toplevel(parent.win if parent else app)
         win.withdraw()
         win.overrideredirect(True)
@@ -406,6 +406,73 @@ class FlowMenu:
             self.close()
 
 
+class Tip:
+    """A short text under a button that has only an icon (+, ◐, ⚙), after half a second
+    with the mouse on it."""
+
+    def __init__(self, widget, text: str):
+        self.widget, self.text, self.win, self.job = widget, text, None, None
+        widget.bind("<Enter>", self._schedule, add="+")
+        for event in ("<Leave>", "<ButtonPress>", "<Destroy>"):
+            widget.bind(event, self._hide, add="+")
+
+    def _schedule(self, _event=None) -> None:
+        self._hide()
+        self.job = self.widget.after(500, self._show)
+
+    def _show(self) -> None:
+        self.job = None
+        w = self.widget
+        if not w.winfo_exists() or not w.winfo_viewable():
+            return
+        c = getattr(w.winfo_toplevel(), "colors", None) or THEMES["claro"]
+        win = self.win = tk.Toplevel(w)
+        win.withdraw()
+        win.overrideredirect(True)
+        win.configure(background=c["border"])
+        tk.Label(win, text=self.text, background=c["head"], foreground=c["fg"], padx=8, pady=4).pack(padx=1, pady=1)
+        win.update_idletasks()
+        x = w.winfo_rootx() + w.winfo_width() - win.winfo_reqwidth()  # (right-aligned: the buttons are on the right)
+        x = max(0, min(x, w.winfo_screenwidth() - win.winfo_reqwidth()))
+        win.geometry(f"+{x}+{w.winfo_rooty() + w.winfo_height() + 4}")
+        win.deiconify()
+
+    def _hide(self, _event=None) -> None:
+        if self.job is not None:
+            try:
+                self.widget.after_cancel(self.job)
+            except tk.TclError:
+                pass
+            self.job = None
+        if self.win is not None:
+            try:
+                self.win.destroy()
+            except tk.TclError:
+                pass
+            self.win = None
+
+
+def paint_check_boxes(images: dict, c: dict) -> None:
+    """The ticks of the check boxes: a ✓ on the accent colour (clam draws an ✗, which reads as "no")."""
+    for state, img in images.items():
+        n = img.height()  # (the image is wider: the rest stays clear, a gap before the text)
+        k = max(1, n // 16)
+        on = state.startswith("on")
+        off_colour = c["border"] if state.endswith("disabled") else c["edge"]
+        img.put(c["field"], to=(0, 0, n, n))
+        if on:
+            img.put(c["muted"] if state.endswith("disabled") else c["accent"], to=(0, 0, n, n))
+            for (x0, y0, x1, y1) in ((4, 8, 7, 11), (7, 11, 12, 5)):  # the two strokes of the ✓
+                steps = max(abs(x1 - x0), abs(y1 - y0)) * 2
+                for i in range(steps + 1):
+                    x = round((x0 + (x1 - x0) * i / steps) * k)
+                    y = round((y0 + (y1 - y0) * i / steps) * k)
+                    img.put(c["accentfg"], to=(x, y, x + 2 * k, y + 2 * k))
+        else:
+            for box in ((0, 0, n, k), (0, n - k, n, n), (0, 0, k, n), (n - k, 0, n, n)):
+                img.put(off_colour, to=box)
+
+
 def open_path(path: str) -> None:
     if sys.platform.startswith("win"):
         os.startfile(path)  # type: ignore[attr-defined]
@@ -451,14 +518,14 @@ class AddDialog(tk.Toplevel):
 
         ttk.Label(frm, text="Endereço:").grid(row=0, column=0, sticky="w", pady=3)
         ttk.Entry(frm, textvariable=self.url, width=70).grid(row=0, column=1, columnspan=2, sticky="ew")
-        ttk.Label(frm, text="Nome do arquivo:").grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Label(frm, text="Nome do ficheiro:").grid(row=1, column=0, sticky="w", pady=3)
         ttk.Entry(frm, textvariable=self.name).grid(row=1, column=1, columnspan=2, sticky="ew")
         ttk.Label(frm, text="(deixe vazio para detectar automaticamente)", foreground=app.colors["muted"]
                   ).grid(row=2, column=1, sticky="w")
         ttk.Label(frm, text="Salvar em:").grid(row=3, column=0, sticky="w", pady=3)
         ttk.Entry(frm, textvariable=self.folder).grid(row=3, column=1, sticky="ew")
         ttk.Button(frm, text="...", width=3, command=self._browse).grid(row=3, column=2, padx=(4, 0))
-        ttk.Label(frm, text="Conexões (máx.):").grid(row=4, column=0, sticky="w", pady=3)
+        ttk.Label(frm, text="Ligações (máx.):").grid(row=4, column=0, sticky="w", pady=3)
         ttk.Spinbox(frm, from_=1, to=32, width=5, textvariable=self.conns).grid(row=4, column=1, sticky="w")
         self.auto = tk.BooleanVar(value=app.settings.category_folders)
         ttk.Checkbutton(frm, text="Guardar na pasta da categoria (Vídeos, Compactados...) dentro desta pasta",
@@ -476,7 +543,8 @@ class AddDialog(tk.Toplevel):
 
         btns = ttk.Frame(frm)
         btns.grid(row=10, column=0, columnspan=3, sticky="e", pady=(12, 0))
-        ttk.Button(btns, text="Baixar agora", command=lambda: self._ok(True)).pack(side="left", padx=4)
+        ttk.Button(btns, text="Baixar agora", style="Accent.TButton", command=lambda: self._ok(True)).pack(
+            side="left", padx=4)
         ttk.Button(btns, text="Baixar depois", command=lambda: self._ok(False)).pack(side="left", padx=4)
         ttk.Button(btns, text="Cancelar", command=self.destroy).pack(side="left", padx=4)
         self.bind("<Return>", lambda _e: self._ok(True))
@@ -858,7 +926,7 @@ class GrabberDialog(tk.Toplevel):
     def __init__(self, app: "App"):
         super().__init__(app)
         self.app = app
-        self.title("Capturar arquivos de um site")
+        self.title("Capturar ficheiros de um site")
         app.attach_dialog(self)
         self.geometry("860x560")
         self.results: queue.Queue = queue.Queue()
@@ -902,7 +970,7 @@ class GrabberDialog(tk.Toplevel):
         body = ttk.Frame(self, padding=(12, 0, 12, 0))
         body.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(body, columns=("name", "category", "size", "url"), show="headings")
-        for key, title, w in (("name", "Arquivo", 220), ("category", "Tipo", 90), ("size", "Tamanho", 80),
+        for key, title, w in (("name", "Ficheiro", 220), ("category", "Tipo", 90), ("size", "Tamanho", 80),
                               ("url", "Endereço", 360)):
             self.tree.heading(key, text=title)
             self.tree.column(key, width=w, stretch=key == "url")
@@ -978,7 +1046,7 @@ class GrabberDialog(tk.Toplevel):
             self.items[iid] = item
             self.tree.insert("", "end", iid=iid, values=(item["name"], item["category"], "", item["url"]))
         self.tree.selection_set(self.tree.get_children())
-        self.info.set(f"{len(data)} arquivo(s) encontrado(s)")
+        self.info.set(f"{len(data)} ficheiro(s) encontrado(s)")
         self.after(200, self._poll)  # (then the sizes)
 
     def _download(self) -> None:
@@ -1055,7 +1123,7 @@ class VideoDialog(tk.Toplevel):
         else:
             self.choices[iid] = {"type": "file", "url": m["url"]}
             size = format_size(m["size"]) if m.get("size") else "tamanho ?"
-            self.tree.insert("", "end", iid=iid, values=("Arquivo direto", f"{name} — {size}"))
+            self.tree.insert("", "end", iid=iid, values=("Ficheiro direto", f"{name} — {size}"))
 
     def _cookie_headers(self) -> dict:
         """The browser's cookies (cookie_jar) as the Cookie header for each site."""
@@ -1137,7 +1205,7 @@ class VideoDialog(tk.Toplevel):
             return
         if kind == "err":
             self.info.set("Não encontrei vídeos nesta página pelo yt-dlp." +
-                          (" Use um dos arquivos capturados acima." if self.media else f"\n{data[:200]}"))
+                          (" Use um dos ficheiros capturados acima." if self.media else f"\n{data[:200]}"))
             self._select_first()
             return
         if not self.browser_title:
@@ -1576,7 +1644,7 @@ class ProgressWindow(tk.Toplevel):
         frm.pack(fill="both", expand=True)
         self.vars = {}
         rows = [("url", "Endereço"), ("state", "Estado"), ("size", "Tamanho"), ("done", "Baixado"),
-                ("speed", "Velocidade"), ("eta", "Tempo restante"), ("conns", "Conexões")]
+                ("speed", "Velocidade"), ("eta", "Tempo restante"), ("conns", "Ligações")]
         for i, (key, label) in enumerate(rows):
             ttk.Label(frm, text=label + ":").grid(row=i, column=0, sticky="w", pady=1)
             self.vars[key] = tk.StringVar()
@@ -2094,7 +2162,7 @@ class DetailsPanel(ttk.Frame):
         self.box = ttk.Frame(self, style="Soft.TFrame")
         self.name = ttk.Label(self.box, style="SoftName.TLabel", wraplength=self.WIDTH)
         self.name.pack(anchor="w")
-        self.url = ttk.Label(self.box, style="SoftMuted.TLabel")
+        self.url = ttk.Label(self.box, style="SoftMuted.TLabel", wraplength=self.WIDTH)
         self.url.pack(anchor="w", pady=(2, 12))
         self.bar = ttk.Progressbar(self.box, style="Big.Horizontal.TProgressbar", length=self.WIDTH, maximum=1000)
         self.bar.pack(anchor="w")
@@ -2198,7 +2266,7 @@ class DetailsPanel(ttk.Frame):
             if getattr(t, "kind", "") == "torrent":  # (peers, not connections; and what it sends)
                 rows[3] = ("Parceiros", f"{t.peers}" + (f" · {t.connection_note}" if t.connection_note else ""))
                 rows.insert(2, ("A enviar", f"{format_size(t.upload_speed)}/s · {format_size(t.uploaded)} enviados"))
-            buttons = [("॥ Pausar", app._pause), ("Abrir pasta", app._open_folder), ("✕", app._remove)]
+            buttons = [("॥ Pausar", app._pause), ("Abrir pasta", app._open_folder), ("Excluir", app._remove)]
         elif st == Status.COMPLETED:
             took = getattr(t, "active_seconds", 0.0)
             rows = [("Tamanho", size)]
@@ -2214,7 +2282,7 @@ class DetailsPanel(ttk.Frame):
             if getattr(t, "check", ""):
                 rows.append(("Verificação", t.check))
             rows.append(("Guardado em", folder))
-            buttons = [("Abrir", app._open_file), ("Abrir pasta", app._open_folder), ("✕", app._remove)]
+            buttons = [("Abrir", app._open_file), ("Abrir pasta", app._open_folder), ("Excluir", app._remove)]
         elif st == Status.ERROR:
             rows = [("Baixado", got), ("Problema", t.error or "erro desconhecido"),
                     ("O que fazer", error_hint(t.error or "")), ("Guardar em", folder)]
@@ -2226,13 +2294,13 @@ class DetailsPanel(ttk.Frame):
                      else "o servidor não permite continuar: recomeça do início")
             rows = [("Baixado", got), ("Estado", f"pausado · {t.error}" if t.error else "pausado"),
                     ("Retomar", again), ("Guardar em", folder)]
-            buttons = [("▶ Retomar", app._resume), ("Abrir pasta", app._open_folder), ("✕", app._remove)]
+            buttons = [("▶ Retomar", app._resume), ("Abrir pasta", app._open_folder), ("Excluir", app._remove)]
         else:  # queued / starting / video steps
             rows = [("Estado", st), ("Baixado", got), ("Guardar em", folder)]
             buttons = [("॥ Pausar", app._pause) if t.is_running()
                        else ("▶ Começar já", app._start_now) if st == Status.QUEUED
                        else ("▶ Iniciar", app._resume),
-                       ("Abrir pasta", app._open_folder), ("✕", app._remove)]
+                       ("Abrir pasta", app._open_folder), ("Excluir", app._remove)]
         contents = zip_summary(t)
         if contents:
             rows.insert(min(len(rows), 3), ("Conteúdo", contents))
@@ -2786,7 +2854,7 @@ class App(tk.Tk):
                          command=lambda: BatchDialog(self))
         gear.add_command(label="Abrir ficheiro .torrent...", accelerator="Ctrl+O", command=self._open_torrent)
         gear.add_command(label="Baixar vídeo (YouTube, Instagram...)...", command=self.open_video_dialog)
-        gear.add_command(label="Capturar arquivos de um site...", command=lambda: GrabberDialog(self))
+        gear.add_command(label="Capturar ficheiros de um site...", command=lambda: GrabberDialog(self))
         gear.add_separator()
         dl = FlowMenu(gear)
         dl.add_command(label="Retomar tudo", command=self.manager.resume_all)
@@ -2828,7 +2896,7 @@ class App(tk.Tk):
         helpm.add_separator()
         helpm.add_command(label="Sobre o Flow Downloads", command=lambda: messagebox.showinfo(
             "Sobre", f"Flow Downloads {_version()} — gerenciador de downloads gratuito\n"
-                     "Downloads com várias conexões, retomada, agendador e integração com o navegador.",
+                     "Downloads com várias ligações, retomada, agendador e integração com o navegador.",
             parent=self))
         gear.add_cascade(label="Ajuda", menu=helpm)
         gear.add_separator()
@@ -2882,9 +2950,14 @@ class App(tk.Tk):
         self._url_trace = self.url_var.trace_add("write", lambda *_a: self._placeholder())
         self._placeholder()
         ttk.Button(top, text="Baixar", command=self._quick_add, style="Accent.TButton").pack(side="left", padx=(8, 8))
-        ttk.Button(top, text="+", width=3, command=self.open_add_dialog, style="Tool.TButton").pack(side="left")
-        ttk.Button(top, text="◐", width=3, command=self._toggle_dark, style="Tool.TButton").pack(side="left")
+        plus = ttk.Button(top, text="+", width=3, command=self.open_add_dialog, style="Tool.TButton")
+        plus.pack(side="left")
+        Tip(plus, "Adicionar download com opções (Ctrl+N)")
+        look = ttk.Button(top, text="◐", width=3, command=self._toggle_dark, style="Tool.TButton")
+        look.pack(side="left")
+        Tip(look, "Tema claro / escuro")
         self.gear_button = ttk.Button(top, text="⚙", width=3, command=self._show_gear)
+        Tip(self.gear_button, "Menu: adicionar, velocidade, agendador, configurações...")
         self.gear_button.pack(side="left", padx=(4, 0))
         self.lines = [tk.Frame(self, height=1)]
         self.lines[-1].pack(fill="x")
@@ -3127,19 +3200,36 @@ class App(tk.Tk):
                         bordercolor=c["accent"], lightcolor=c["accent"], darkcolor=c["accent"], font=bold)
         style.map("Accent.TButton", background=[("pressed", c["accent"]), ("active", c["accent"])],
                   foreground=[("active", c["accentfg"])])
+        style.configure("Accent.TButton", focuscolor=c["accentfg"])  # (the dotted focus ring shows on black)
         style.configure("Tool.TButton", padding=(8, 5), background=c["bg"], borderwidth=0,
                         lightcolor=c["bg"], darkcolor=c["bg"], bordercolor=c["bg"])
-        style.map("Tool.TButton", background=[("active", c["hover"]), ("pressed", c["sel"])])
+        style.map("Tool.TButton", background=[("active", c["hover"]), ("pressed", c["sel"]), ("focus", c["hover"])])
         style.configure("Toolbar.TFrame", background=c["bg"])
         style.configure("TEntry", fieldbackground=c["field"], foreground=c["fg"], padding=(8, 5),
-                        bordercolor=c["border"], lightcolor=c["field"], darkcolor=c["field"])
+                        bordercolor=c["edge"], lightcolor=c["field"], darkcolor=c["field"])
         style.map("TEntry", bordercolor=[("focus", c["accent"])], lightcolor=[("focus", c["accent"])])
         style.configure("TSpinbox", fieldbackground=c["field"], foreground=c["fg"], padding=(6, 3),
-                        bordercolor=c["border"], lightcolor=c["field"], darkcolor=c["field"])
+                        bordercolor=c["edge"], lightcolor=c["field"], darkcolor=c["field"])
         style.configure("TCombobox", fieldbackground=c["field"], foreground=c["fg"], padding=(6, 3),
-                        bordercolor=c["border"], lightcolor=c["field"], darkcolor=c["field"])
+                        bordercolor=c["edge"], lightcolor=c["field"], darkcolor=c["field"])
         style.map("TCombobox", fieldbackground=[("readonly", c["field"])], foreground=[("readonly", c["fg"])])
         style.configure("TCheckbutton", indicatorbackground=c["field"], indicatorforeground=c["accent"])
+        if getattr(self, "_check_images", None) is None:
+            n = 16 * max(1, round(float(self.tk.call("tk", "scaling")) / 1.34))
+            self._check_images = {k: tk.PhotoImage(master=self, width=n + n // 2, height=n)  # (+ a clear gap)
+                                  for k in ("off", "on", "off disabled", "on disabled")}
+            imgs = self._check_images
+            try:
+                style.element_create("Flow.Checkbutton.indicator", "image", imgs["off"],
+                                     ("disabled", "selected", imgs["on disabled"]), ("disabled", imgs["off disabled"]),
+                                     ("selected", imgs["on"]), sticky="")
+                style.layout("TCheckbutton", [("Checkbutton.padding", {"sticky": "nswe", "children": [
+                    ("Flow.Checkbutton.indicator", {"side": "left", "sticky": ""}),
+                    ("Checkbutton.focus", {"side": "left", "sticky": "w",
+                                           "children": [("Checkbutton.label", {"sticky": "nswe"})]})]})])
+            except tk.TclError:  # (another window of this process made it already)
+                pass
+        paint_check_boxes(self._check_images, c)
         style.configure("TRadiobutton", indicatorbackground=c["field"], indicatorforeground=c["accent"])
         style.configure("Treeview", background=c["field"], fieldbackground=c["field"], foreground=c["fg"],
                         rowheight=30, borderwidth=0, lightcolor=c["field"], darkcolor=c["field"])
@@ -3393,7 +3483,7 @@ class App(tk.Tk):
             return
         if not messagebox.askyesno(
                 "Remover concluídos", f"Tirar {len(done)} download(s) concluído(s) da lista?\n\n"
-                "Os arquivos continuam no disco.", parent=self):
+                "Os ficheiros continuam no disco.", parent=self):
             return
         for t in done:
             self.manager.remove(t)
@@ -3411,14 +3501,14 @@ class App(tk.Tk):
             return
         if all(t.status == Status.COMPLETED for t in tasks):  # nothing half-made to delete: one question
             if messagebox.askyesno("Excluir", f"Tirar {len(tasks)} download(s) concluído(s) da lista?\n\n"
-                                   "Os arquivos continuam no disco.", parent=self):
+                                   "Os ficheiros continuam no disco.", parent=self):
                 for t in tasks:
                     self.manager.remove(t)
                 self._refresh(schedule=False)
             return
         answer = messagebox.askyesnocancel(
             "Excluir", f"Excluir {len(tasks)} download(s) da lista?\n\n"
-            "Sim = excluir e apagar arquivos incompletos\nNão = só tirar da lista", parent=self)
+            "Sim = excluir e apagar ficheiros incompletos\nNão = só tirar da lista", parent=self)
         if answer is None:
             return
         for t in tasks:
@@ -3719,6 +3809,9 @@ class App(tk.Tk):
         cols = [k for k in COLUMNS if self.col_vars[k].get() or k == "name"]
         self.settings.columns = cols
         self.tree.configure(displaycolumns=cols)
+        # (the speed cell says "Pausado"... only without the "Estado" column: draw the rows again)
+        self._shown_rows = {k: (*v[:3], None) for k, v in getattr(self, "_shown_rows", {}).items()}
+        self.after_idle(lambda: self._refresh(schedule=False))
 
     # ------------------------------------------------------- browser bridge
     def _toggle_bridge(self) -> None:
@@ -3919,11 +4012,16 @@ class App(tk.Tk):
         elif status == Status.DOWNLOADING and getattr(t, "connection_note", ""):
             status = f"Baixando ({t.connection_note})"
         running = t.is_running()
+        # Without the "Estado" column, the speed cell says why a download is not moving
+        # (paused, error, waiting): otherwise those rows look like the ones downloading.
+        still = "" if running or t.status == Status.COMPLETED or "status" in self.settings.columns else (
+            f"⚠ {Status.ERROR}" if t.status == Status.ERROR else f"॥ {t.status}" if t.status == Status.PAUSED
+            else t.status)
         return (
             t.filename or t.url,
             format_size(t.size),
             progress_bar(t.progress),
-            f"{format_size(t.speed)}/s" if running else "",
+            f"{format_size(t.speed)}/s" if running else still,
             format_time(t.eta) if running else "",
             t.active_connections or "",
             status,

@@ -1,5 +1,19 @@
 # Novidades do Flow Downloads
 
+## 0.9.32
+
+**Melhorias de design** (depois de uma análise de usabilidade e acessibilidade)
+- Na lista, um download parado diz porquê na coluna Velocidade: **॥ Pausado**, **⚠ Erro** ou **Na fila**. Antes parecia igual aos que estão a baixar, a não ser que ligasses a coluna Estado.
+- A linha escolhida vê-se muito melhor, nos dois temas (útil para escolher vários de uma vez).
+- As caixas de escolha mostram um **✓** em vez de um ✗ (que parecia dizer "não").
+- Os campos de texto têm uma borda visível.
+- No mapa das partes, os bocados "a meio" distinguem-se melhor dos que faltam.
+- Os botões só com ícone (**+**, **◐**, **⚙**) dizem o que fazem quando passas o rato por cima. No painel da direita, **✕** passou a **Excluir**.
+- Na janela Adicionar URL, **Baixar agora** é o botão principal (Enter faz o mesmo).
+- Com o teclado (Tab), vê-se em que botão estás.
+- As mesmas palavras em toda a app: **ficheiro** (não "arquivo"), **ligações** (não "conexões"), **Estado** (não "Status").
+- O texto de ajuda com vários downloads escolhidos já não fica cortado.
+
 ## 0.9.31
 
 **Apagar vários downloads de uma vez**
