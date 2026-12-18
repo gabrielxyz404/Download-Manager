@@ -5,6 +5,8 @@ import tempfile
 import threading
 import time
 import unittest
+
+from flowdl.bridge import bridge_key
 import urllib.request
 from http.server import ThreadingHTTPServer
 
@@ -17,7 +19,7 @@ from tests.test_engine import Handler
 
 def post(port, path, payload):
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(payload).encode(),
-                                 headers={"X-FlowDL": "1", "Content-Type": "application/json"}, method="POST")
+                                 headers={"X-FlowDL": "1", "X-FlowDL-Key": bridge_key(), "Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(req, timeout=5) as r:
         return r.status
 
@@ -225,7 +227,7 @@ class ServiceTests(unittest.TestCase):
         self.svc.requests["r9"] = {"state": "waiting"}
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/control",
                                      data=json.dumps({"rid": "r9", "action": "cancel"}).encode(),
-                                     headers={"X-FlowDL": "1", "Content-Type": "application/json"}, method="POST")
+                                     headers={"X-FlowDL": "1", "X-FlowDL-Key": bridge_key(), "Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=5) as r:
             self.assertEqual(r.status, 200)
         self.assertEqual(self.svc.request_state("r9"), "cancelled")
@@ -257,6 +259,23 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(task.path, saved)
         self.assertEqual(marked, [(saved, "https://site.example/f.zip", "https://site.example/page")])
         self.assertIsNone(task.stream_token)  # the address the browser used is closed
+
+    def test_browser_saved_file_must_have_the_same_type(self):
+        """/mirror-done naming a different kind of file (a .exe for a .zip download) is refused:
+        the app would later open / extract a file it never downloaded."""
+        from flowdl.engine import DownloadTask
+        task = DownloadTask("https://site.example/f.zip", self.tmp.name, 2)
+        task.size, task.status, task.stream_token, task.rid = 5, "Concluído", "tok", "rx"
+        task.path = os.path.join(self.tmp.name, "f.zip")
+        task.filename = "f.zip"
+        self.svc.manager.tasks.append(task)
+        self.svc.requests["rx"] = {"state": "started", "task": task.id}
+        saved = os.path.join(self.tmp.name, "browser2", "f.exe")
+        os.makedirs(os.path.dirname(saved))
+        with open(saved, "wb") as f:
+            f.write(b"12345")
+        self.svc.api("POST", "/mirror-done", {"rid": "rx", "path": saved})
+        self.assertEqual(task.path, os.path.join(self.tmp.name, "f.zip"))
 
     def test_handed_back_link_stays_with_the_browser_once(self):
         """'Baixar no navegador' (a site that refuses the app): the browser's next download of
@@ -367,7 +386,7 @@ class BrowserListTests(unittest.TestCase):
         try:
             body = json.dumps({"url": "http://127.0.0.1:9/x.zip", "mirror": True}).encode()
             req = urllib.request.Request(f"http://127.0.0.1:{svc.bridge.port}/add", data=body, method="POST",
-                                         headers={"X-FlowDL": "1", "Content-Type": "application/json"})
+                                         headers={"X-FlowDL": "1", "X-FlowDL-Key": bridge_key(), "Content-Type": "application/json"})
             rid = json.loads(urllib.request.urlopen(req, timeout=5).read())["rid"]
             # nobody is processing the event queue yet (main thread "busy")
             self.assertEqual(svc.requests[rid]["state"], "waiting")

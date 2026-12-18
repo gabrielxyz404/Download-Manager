@@ -136,9 +136,15 @@ class DownloadManager:
         try:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.db_path.with_suffix(".tmp")
-            tmp.write_text(payload, encoding="utf-8")
-            if os.name != "nt":
-                os.chmod(tmp, 0o600)  # holds login cookies: readable by this user only
+            try:
+                tmp.unlink()  # (made anew below, so it never keeps a looser mode from before)
+            except FileNotFoundError:
+                pass
+            # Holds login cookies: readable by this user only, from the first byte (a chmod
+            # after writing left a moment when other users of the computer could read it).
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(payload.encode("utf-8"))
             os.replace(tmp, self.db_path)
             self._last_saved = payload
         except OSError:

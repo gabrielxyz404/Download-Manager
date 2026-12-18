@@ -21,6 +21,7 @@ import json
 import ssl
 import os
 import random
+import unicodedata
 import zlib
 import re
 import threading
@@ -224,6 +225,9 @@ MAX_NAME = 200  # Windows allows 255 per name; room for ".part.json" and " (12)"
 
 def sanitize_filename(name: str) -> str:
     name = os.path.basename(name.replace("\\", "/"))
+    # Invisible characters out: a right-to-left mark makes "fotogpj.exe" show as "fotoexe.jpg",
+    # and zero-width ones hide what a name really is (Unicode "format" and control characters).
+    name = "".join(ch for ch in name if unicodedata.category(ch) not in ("Cf", "Cc"))
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
     if not name:
         return "download"
@@ -234,6 +238,26 @@ def sanitize_filename(name: str) -> str:
         ext = ext if len(ext) <= 16 else ""
         name = stem[:MAX_NAME - len(ext)].rstrip(" .") + ext
     return name
+
+
+# A server may send a compressed body (gzip) that unpacks to far more than it sent: a "bomb"
+# of a few MB that fills the disk. Real files rarely shrink more than 20x; past this, stop.
+MAX_INFLATE_RATIO = 200
+INFLATE_PIECE = 4 << 20
+
+
+def _inflate(inflate, chunk: bytes, got: int, written: int):
+    """Unpack one received piece, a few MB at a time (never one huge piece in memory)."""
+    data = inflate.decompress(chunk, INFLATE_PIECE)
+    while True:
+        written += len(data)
+        if written > 64 * 1024 * 1024 and written > got * MAX_INFLATE_RATIO:
+            raise RuntimeError("O servidor mandou um ficheiro comprimido que cresce demais ao abrir "
+                               f"(mais de {MAX_INFLATE_RATIO} vezes): parado para não encher o disco")
+        yield data
+        if not inflate.unconsumed_tail:
+            return
+        data = inflate.decompress(inflate.unconsumed_tail, INFLATE_PIECE)
 
 
 _NAME_LOCK = threading.Lock()  # choosing a free file name and claiming it is one step
@@ -1226,12 +1250,12 @@ class DownloadTask:
                             if not chunk:
                                 break
                             got += len(chunk)
-                            data = inflate.decompress(chunk) if inflate else chunk
-                            try:
-                                f.write(data)
-                            except OSError as exc:
-                                raise _disk(exc, self._part_path) from exc
-                            self.downloaded += len(data)
+                            for data in (_inflate(inflate, chunk, got, self.downloaded) if inflate else (chunk,)):
+                                try:
+                                    f.write(data)
+                                except OSError as exc:
+                                    raise _disk(exc, self._part_path) from exc
+                                self.downloaded += len(data)
                             self._update_speed()
                             self._throttle(len(chunk))
                         if inflate and not self._stop.is_set():

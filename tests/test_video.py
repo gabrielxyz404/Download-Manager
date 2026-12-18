@@ -7,6 +7,8 @@ import tempfile
 import threading
 import time
 import unittest
+
+from flowdl.bridge import bridge_key
 import urllib.request
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -186,7 +188,7 @@ class CookieAndResumeTests(unittest.TestCase):
         try:
             req = urllib.request.Request(
                 f"http://127.0.0.1:{bridge.port}/video", method="POST",
-                headers={"X-FlowDL": "1", "Content-Type": "application/json"},
+                headers={"X-FlowDL": "1", "X-FlowDL-Key": bridge_key(), "Content-Type": "application/json"},
                 data=json.dumps({"page": "https://www.youtube.com/watch?v=x", "title": "T",
                                  "media": [{"url": "https://cdn/a.mp4", "size": 5}, {"url": "blob:x"}],
                                  "cookie_jar": [{"name": "a", "value": "b", "domain": ".youtube.com"}]}).encode())

@@ -203,7 +203,8 @@ class Service:
         for attempt in range(retries + 1):
             try:
                 self.bridge = BrowserBridge(self._from_browser, self.port,
-                                            api=self.api, on_stream=self.stream).start()
+                                            api=self.api, on_stream=self.stream,
+                                            on_outdated=self._old_extension).start()
                 return True
             except OSError:
                 self.bridge = None
@@ -239,6 +240,10 @@ class Service:
         if item.get("extension_ok") is False:
             self.extension_outdated = True
         self.events.put(("item", item))
+
+    def _old_extension(self) -> None:
+        """An extension from before the key (0.9.15) was refused: the window says to update it."""
+        self.extension_outdated = True
 
     # ------------------------------------------------- browser download list
     def _set_request(self, rid: str | None, **state) -> None:
@@ -449,9 +454,13 @@ class Service:
             saved = str(data.get("path") or "")
             # Only a real file of the right size is taken as "where the browser saved it":
             # the end-of-download actions (checksum, extract, open, command) use this path.
+            # And it must be this download's kind of file (same extension): the path comes from
+            # the caller, and the actions must never run on some other file of the same size.
+            ext = os.path.splitext(task.filename or task.path or "")[1].lower()
             try:
                 ok_path = bool(saved) and os.path.isfile(saved) and (
-                    not task.size or os.path.getsize(saved) == task.size)
+                    not task.size or os.path.getsize(saved) == task.size) and (
+                    os.path.splitext(saved)[1].lower() == ext)
             except OSError:
                 ok_path = False
             task.release_to_browser(saved if ok_path else None)
@@ -919,11 +928,20 @@ def _instance_lock(wait: float = 0.0, path=None):
             time.sleep(0.2)
 
 
+def _key_bytes() -> bytes:
+    """This user's bridge key (the copy of the app already running reads the same file)."""
+    try:
+        from .bridge import bridge_key
+        return bridge_key().encode("ascii")
+    except OSError:
+        return b""
+
+
 def _existing_instance(port: int = DEFAULT_PORT, show: bool = True) -> bool:
     """If Flow Downloads is already running, return True (and ask it to show its window
     when the user opened the program; not when it was started in the background)."""
-    request = (b"POST /show HTTP/1.1\r\nHost: 127.0.0.1\r\nX-FlowDL: 1\r\n"
-               b"Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}") if show else \
+    request = (b"POST /show HTTP/1.1\r\nHost: 127.0.0.1\r\nX-FlowDL: 1\r\nX-FlowDL-Key: " + _key_bytes() +
+               b"\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}") if show else \
         b"GET /ping HTTP/1.1\r\nHost: 127.0.0.1\r\nX-FlowDL: 1\r\n\r\n"
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=2) as s:
@@ -942,7 +960,8 @@ def _send_to_instance(path: str, payload: dict, port: int = DEFAULT_PORT) -> boo
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=2) as s:
             s.settimeout(5)
-            s.sendall(f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-FlowDL: 1\r\n"
+            s.sendall(f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-FlowDL: 1\r\nX-FlowDL-Key: "
+                      f"{_key_bytes().decode()}\r\n"
                       f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
             return s.recv(4096).startswith(b"HTTP/1.1 200")
     except OSError:

@@ -2001,7 +2001,7 @@ class CaptureDialog(tk.Toplevel):
 class DuplicateDialog(tk.Toplevel):
     """'This download is already in the list': resume / open it, or download again."""
 
-    def __init__(self, app: "App", existing, on_new, on_resume=None, on_close=None):
+    def __init__(self, app: "App", existing, on_new, on_resume=None, on_close=None, from_browser: bool = False):
         super().__init__(app)
         self.app, self.task = app, existing
         self.on_new, self.on_resume, self.on_close = on_new, on_resume, on_close
@@ -2030,13 +2030,16 @@ class DuplicateDialog(tk.Toplevel):
             first.pack(side="left", padx=4)
         ttk.Button(btns, text="Baixar de novo", command=self._new).pack(side="left", padx=4)
         ttk.Button(btns, text="Cancelar", command=self.destroy).pack(side="left", padx=4)
-        self.bind("<Return>", lambda _e: (first.invoke() if first else self._new()))
+        # Asked by a web page (a download it started): it does not take the keyboard, and Enter
+        # downloads again - never opens a file (a page could time it while the user types).
+        self.bind("<Return>", lambda _e: (self._new() if from_browser or not first else first.invoke()))
         self.bind("<Escape>", lambda _e: self.destroy())
         self.bind("<Destroy>", self._destroyed)
         self.lift()
         self.attributes("-topmost", True)
         self.after(400, lambda: self.winfo_exists() and self.attributes("-topmost", False))
-        self.focus_force()
+        if not from_browser:
+            self.focus_force()
 
     def _pick(self, action) -> None:
         self._chosen = True
@@ -3909,7 +3912,7 @@ class App(tk.Tk):
                 ProgressWindow(self, existing)
 
         DuplicateDialog(self, existing, on_new=new, on_resume=resume,
-                        on_close=lambda: svc.cancel_request(rid))
+                        on_close=lambda: svc.cancel_request(rid), from_browser=True)
 
     def ask_if_duplicate(self, url: str, final_url: str | None, proceed) -> None:
         """Runs ``proceed()`` at once, or after the user chose "Baixar de novo"."""

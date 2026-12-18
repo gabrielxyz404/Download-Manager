@@ -175,7 +175,8 @@ def parse_dash(text: str, base: str) -> dict:
                         if val is None:
                             return m.group(0)
                         return (fmt % val) if fmt and name != "RepresentationID" else str(val)
-                    return re.sub(r"\$(RepresentationID|Bandwidth|Number|Time)(%0\d+d)?\$", sub, t).replace("$$", "$")
+                    # (a width of at most 2 digits: $Number%0999999999d$ would build a huge string)
+                    return re.sub(r"\$(RepresentationID|Bandwidth|Number|Time)(%0\d{1,2}d)?\$", sub, t).replace("$$", "$")
                 if tmpl is not None:
                     if tmpl.get("initialization"):
                         init = urllib.parse.urljoin(rbase, fill(tmpl.get("initialization")))
@@ -188,7 +189,8 @@ def parse_dash(text: str, base: str) -> dict:
                         for s in (c for c in timeline if _ns(c.tag) == "S"):
                             t = int(s.get("t", t))
                             d, r = int(s.get("d", "0")), int(s.get("r", "0"))
-                            for _ in range(r + 1):
+                            # (r="99999999999" must not list them all: stop at the cap)
+                            for _ in range(min(r + 1, MAX_SEGMENTS - len(segs))):
                                 segs.append(urllib.parse.urljoin(rbase, fill(media, n, t)))
                                 t += d
                                 n += 1
@@ -423,16 +425,22 @@ class StreamTask:
                                "segments": [{"url": u, "range": None, "key": None} for u in rep["segments"]]})
         return tracks
 
-    def _get(self, conn: net.Connection, url: str, rng) -> bytes:
+    def _get(self, conn: net.Connection, url: str, rng, out=None, limit: int = 1 << 20) -> bytes:
+        """A piece goes straight to ``out`` (a file: a piece can be a whole video of several
+        GB). Without ``out`` (an AES key), at most ``limit`` bytes are kept in memory."""
         resp = conn.get(url, self.headers, rng[0] if rng else None, rng[1] if rng else None, cookies=self.cookies)
-        chunks = []
+        chunks, kept = [], 0
         while True:
             if self._stop.is_set():
                 raise InterruptedError()
             data = resp.read1(256 * 1024)
             if not data:
                 break
-            chunks.append(data)
+            if out is not None:
+                out.write(data)
+            elif kept < limit:
+                chunks.append(data[:limit - kept])
+                kept += len(chunks[-1])
             self._count(len(data))
         return b"".join(chunks)
 
@@ -474,9 +482,11 @@ class StreamTask:
                             if not todo:
                                 return
                             path, url, rng = todo.popleft()
+                        tmp = path + ".tmp"
                         for attempt in range(1, TRIES + 1):
                             try:
-                                data = self._get(conn, url, rng)
+                                with open(tmp, "wb") as f:
+                                    self._get(conn, url, rng, out=f)
                                 break
                             except InterruptedError:
                                 return
@@ -486,9 +496,6 @@ class StreamTask:
                                     errors.append(exc)
                                     return
                                 self._stop.wait(min(2 ** attempt, 20))
-                        tmp = path + ".tmp"
-                        with open(tmp, "wb") as f:
-                            f.write(data)
                         os.replace(tmp, path)  # (a piece is either whole or absent)
                         with self._lock:
                             self.pieces_done += 1
@@ -599,7 +606,7 @@ class StreamTask:
                 if k and k["uri"] not in keys:
                     kpath = os.path.join(self.work_dir, f"key{len(keys)}.key")
                     with open(kpath, "wb") as f:
-                        f.write(self._get(conn, k["uri"], None)[:16])
+                        f.write(self._get(conn, k["uri"], None, limit=16))
                     keys[k["uri"]] = kpath
                 tag = (f'#EXT-X-KEY:METHOD=AES-128,URI="{keys[k["uri"]]}"' + (f',IV={k["iv"]}' if k.get("iv") else
                                                                          f',IV=0x{k["seq"]:032x}')) if k else "#EXT-X-KEY:METHOD=NONE"

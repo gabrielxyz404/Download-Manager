@@ -10,6 +10,7 @@ const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
 const { spawn, spawnSync } = require("child_process");
+const { registerKeyHost } = require("./keyhost");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const EXT = path.join(ROOT, "browser-extension");
@@ -294,6 +295,7 @@ const sameAsBig = (file) => fs.existsSync(file) && fs.readFileSync(file).equals(
   const SITE = "http://127.0.0.1:8771";
   check("Flow Downloads arranca em segundo plano", await startApp({}));
 
+  const keyHost = registerKeyHost(WORK, CFG, APP_PY);
   const ctx = await chromium.launchPersistentContext(path.join(WORK, "profile"), {
     headless: false, acceptDownloads: true, downloadsPath: BROWSER_DL,
     args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
@@ -336,8 +338,13 @@ const sameAsBig = (file) => fs.existsSync(file) && fs.readFileSync(file).equals(
   check("Cookie de login enviado ao site", cookiesSeen.every((c) => c.includes("sessao=abc123")), `${cookiesSeen.length} pedidos`);
   await waitFor(() => leftovers().length === 0, 5000);
   check("A app não deixa cópia temporária (o ficheiro fica só na pasta do navegador)", leftovers().length === 0, leftovers().join(","));
-  await waitFor(() => appTasks().some((t) => t.path === (item && item.filename)), 5000);
-  check("Na lista da app, o download aponta para o ficheiro do navegador", appTasks().some((t) => t.path === (item && item.filename)));
+  // (Playwright saves the browser's downloads under a GUID without extension; the app only
+  // takes a path of the same kind of file, so there it must keep its own instead.)
+  const guidName = !!item && !path.extname(item.filename);
+  const pointsTo = (t) => guidName ? t.path === path.join(DL, "relatorio.zip") : t.path === (item && item.filename);
+  await waitFor(() => appTasks().some(pointsTo), 5000);
+  check("Na lista da app, o download aponta para o ficheiro do navegador" + (guidName ? " (nome GUID: recusado)" : ""),
+        appTasks().some(pointsTo), item ? item.filename : "");
 
   let pp = await popup();
   let last = await pp.textContent("#last");
@@ -641,8 +648,9 @@ const sameAsBig = (file) => fs.existsSync(file) && fs.readFileSync(file).equals(
   await sleep(2500);
   check("Cancelar na confirmação: nada fica no navegador", (await all()).length === n1);
 
-  // 9. App closed: the browser handles the download normally.
+  // 9. App closed (and not installed: nothing to start it): the browser handles the download.
   await stopApp();
+  fs.unlinkSync(keyHost.manifest);
   const before = (await all()).length;
   await page.click("#fechado");
   await sleep(3000);
@@ -658,7 +666,7 @@ const sameAsBig = (file) => fs.existsSync(file) && fs.readFileSync(file).equals(
   // starts it when it is closed, and the download is still taken by the app.
   const hostDir = path.join(WORK, "profile", "NativeMessagingHosts");
   fs.mkdirSync(hostDir, { recursive: true });
-  const hostScript = path.join(WORK, "native-host.sh");
+  const hostScript = keyHost.script; // (the same program now also starts the app)
   fs.writeFileSync(hostScript, `#!/bin/sh\nexport XDG_CONFIG_HOME="${CFG}" APPDATA="${CFG}"\n` +
                                `exec "${APP_PY}" "${path.join(ROOT, "Flow Downloads.pyw")}" "$@"\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(hostDir, "com.flowdownloads.app.json"), JSON.stringify({

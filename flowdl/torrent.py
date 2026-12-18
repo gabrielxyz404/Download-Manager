@@ -621,9 +621,19 @@ class TorrentTask:
         except Exception:
             return [self.path] if os.path.isfile(self.path) else []
         wanted = None if self.wanted is None else set(self.wanted)
+        root = os.path.realpath(self.dest_dir)
         for f in info["files"]:
             if wanted is None or f["index"] in wanted:
-                out.append(os.path.join(self.dest_dir, *f["path"].split("/")))
+                parts = [p for p in f["path"].split("/") if p not in ("", ".", "..")]
+                path = os.path.join(self.dest_dir, *parts)
+                # Names come from whoever made the torrent: never anything outside its folder
+                # (a link or a crafted name pointing elsewhere is left alone).
+                try:
+                    inside = os.path.commonpath([root, os.path.realpath(path)]) == root
+                except ValueError:  # (another drive)
+                    inside = False
+                if parts and inside:
+                    out.append(path)
         return out
 
     # -- saving

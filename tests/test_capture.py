@@ -4,6 +4,8 @@ import json
 import os
 import tempfile
 import unittest
+
+from flowdl.bridge import bridge_key
 import urllib.request
 
 from flowdl.capture import DEFAULT_TYPES, host_matches, should_capture
@@ -131,7 +133,7 @@ class CheckEndpointTests(unittest.TestCase):
             def check(**payload):
                 req = urllib.request.Request(f"http://127.0.0.1:{svc.bridge.port}/check", method="POST",
                                              data=json.dumps(payload).encode(),
-                                             headers={"X-FlowDL": "1", "Content-Type": "application/json"})
+                                             headers={"X-FlowDL": "1", "X-FlowDL-Key": bridge_key(), "Content-Type": "application/json"})
                 return json.loads(urllib.request.urlopen(req, timeout=5).read())["capture"]
             self.assertTrue(check(url="https://a.com/x.zip"))
             self.assertFalse(check(url="https://a.com/x.txt"))

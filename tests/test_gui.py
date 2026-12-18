@@ -1409,6 +1409,29 @@ class GuiTests(unittest.TestCase):
         dialogs(app, self.gui.DuplicateDialog)[0]._new()
         self.assertEqual(len(self.svc.manager.tasks), 2)  # "Baixar de novo"
 
+    def test_browser_duplicate_enter_never_opens_the_file(self):
+        """Asked because a web page started a download: Enter must not open the old file (a page
+        could time it while the user types) - it downloads again."""
+        self.svc.settings.confirm_browser = False
+        app = self.open_app()
+        app.url_var.set(self.base + "/jafeito.bin")
+        app._quick_add()
+        first = self.svc.manager.tasks[0]
+        self.wait_status(first, "Concluído")
+        self.svc._set_request("r9", state="waiting")
+        self.svc.accept_item({"url": self.base + "/jafeito.bin", "rid": "r9", "referrer": None, "cookies": None})
+        app._process_events()
+        pump(app, 0.3)
+        dup = dialogs(app, self.gui.DuplicateDialog)
+        self.assertEqual(len(dup), 1)
+        with mock.patch.object(self.gui, "open_path") as op:
+            dup[0].focus_force()  # (it does not take the keyboard itself; the user clicked it)
+            pump(app, 0.1)
+            dup[0].event_generate("<Return>")
+            pump(app, 0.2)
+        op.assert_not_called()
+        self.assertEqual(len(self.svc.manager.tasks), 2)
+
     def test_same_link_twice_unfinished_resume(self):
         app = self.open_app()
         app.add_download(self.base + "/ameio.bin", self.dl, 2, start=False)

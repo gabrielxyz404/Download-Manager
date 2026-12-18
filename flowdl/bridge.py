@@ -5,10 +5,14 @@ stays small: it sleeps in accept() and uses no CPU until the browser calls.
 
 Listens only on 127.0.0.1. Requests must carry the ``X-FlowDL`` header and must
 come from our extension (or a program on this computer), so websites cannot push downloads.
+Every request except /ping must also carry this user's secret key (``X-FlowDL-Key``, see
+``bridge_key``): other users and programs of the computer cannot command the app.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -20,7 +24,43 @@ from typing import Callable
 DEFAULT_PORT = 17890
 # The oldest extension that understands this app (original + final link, per-site cookies,
 # form downloads left to the browser, the download shown in the browser's list).
-MIN_EXTENSION_VERSION = "0.5.0"
+# 0.9.15: sends the secret key (older extensions are refused: the app asks to update them).
+MIN_EXTENSION_VERSION = "0.9.15"
+KEY_FILE = "bridge.key"
+
+
+def bridge_key() -> str:
+    """This user's secret for talking to the app: made once, in a file only this user can read
+    (the extension gets it through native messaging; programs of this user read the file)."""
+    from .paths import config_dir
+    path = config_dir() / KEY_FILE
+    for _ in range(3):
+        try:
+            key = path.read_text(encoding="ascii").strip()
+            if len(key) >= 32:
+                return key
+            path.unlink()  # (empty or cut: made again)
+        except FileNotFoundError:
+            pass
+        except (OSError, UnicodeDecodeError):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        key = secrets.token_urlsafe(32)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        except FileExistsError:
+            continue  # another process made it at the same moment: read that one
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(key)
+        return key
+    raise OSError("não consegui criar a chave da ligação com o navegador")
+
+
+def key_proof(key: str, nonce: str) -> str:
+    """The app shows it has the key without sending it: HMAC-SHA256(key, nonce)."""
+    return hmac.new(key.encode(), nonce.encode(), hashlib.sha256).hexdigest()
 
 
 def version_tuple(text: str | None) -> tuple:
@@ -172,14 +212,25 @@ def origin_allowed(origin: str) -> bool:
 
 
 def handle_request(method: str, path: str, headers: dict, body: bytes,
-                   on_add: Callable[[dict], None], api=None) -> tuple[int, dict]:
+                   on_add: Callable[[dict], None], api=None, key: str | None = None,
+                   on_outdated: Callable[[], None] | None = None) -> tuple[int, dict]:
+    """``key``: the secret every request but /ping must carry (the bridge always gives it).
+    ``on_outdated``: called when our extension, too old to know the key, is refused."""
     origin = headers.get("origin", "")
     if not origin_allowed(origin) or headers.get("x-flowdl") != "1":
         return 403, {"ok": False}
     if method == "GET" and path == "/ping":
         from . import __version__
-        return 200, {"app": "flowdl", "ok": True, "version": __version__,
-                     "extension_ok": extension_ok(headers), "min_extension": MIN_EXTENSION_VERSION}
+        answer = {"app": "flowdl", "ok": True, "version": __version__,
+                  "extension_ok": extension_ok(headers), "min_extension": MIN_EXTENSION_VERSION}
+        nonce = str(headers.get("x-flowdl-nonce", ""))
+        if key and 8 <= len(nonce) <= 128:
+            answer["proof"] = key_proof(key, nonce)
+        return 200, answer
+    if key is not None and not hmac.compare_digest(str(headers.get("x-flowdl-key", "")).encode(), key.encode()):
+        if origin and not extension_ok(headers) and on_outdated is not None:
+            on_outdated()  # (the app asks the user to update it; the browser keeps the download)
+        return 403, {"ok": False, "error": "chave"}
     if api is not None and (path.startswith("/request/") or path in ("/control", "/mirror-done", "/check", "/site")):
         try:
             data = json.loads(body or b"{}") if method == "POST" else {}
@@ -208,7 +259,10 @@ def handle_request(method: str, path: str, headers: dict, body: bytes,
 
 
 class BrowserBridge:
-    def __init__(self, on_add: Callable[[dict], None], port: int = DEFAULT_PORT, api=None, on_stream=None):
+    def __init__(self, on_add: Callable[[dict], None], port: int = DEFAULT_PORT, api=None, on_stream=None,
+                 key: str | None = None, on_outdated: Callable[[], None] | None = None):
+        self.key = key or bridge_key()
+        self.on_outdated = on_outdated
         self.on_add = on_add
         self.api = api              # request status / control / browser finished
         self.on_stream = on_stream  # sends a download's bytes to the browser
@@ -299,7 +353,7 @@ class BrowserBridge:
                 allowed = bool(cors)
                 conn.sendall((f"HTTP/1.1 {204 if allowed else 403} {'No Content' if allowed else 'Forbidden'}\r\n"
                               + (cors + "Access-Control-Allow-Methods: GET, POST\r\n"
-                                 "Access-Control-Allow-Headers: Content-Type, X-FlowDL, X-FlowDL-Ext\r\n"
+                                 "Access-Control-Allow-Headers: Content-Type, X-FlowDL, X-FlowDL-Ext, X-FlowDL-Key, X-FlowDL-Nonce\r\n"
                                  "Access-Control-Allow-Private-Network: true\r\n"
                                  "Access-Control-Allow-Local-Network: true\r\n"
                                  "Access-Control-Max-Age: 600\r\n" if allowed else "")
@@ -317,7 +371,7 @@ class BrowserBridge:
                     break
                 body += chunk
             code, payload = handle_request(method, path.split("?")[0], headers, body[:length],
-                                           self.on_add, self.api)
+                                           self.on_add, self.api, self.key, self.on_outdated)
         except (OSError, ValueError):
             code, payload = 400, {"ok": False}
         except Exception as exc:  # never leave the browser waiting with no answer

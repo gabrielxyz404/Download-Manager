@@ -25,15 +25,20 @@ def expand(url: str, limit: int = MAX_LINKS) -> list[str]:
     head, tail = url[:m.start()], url[m.end():]
     if m.group(1) is not None:
         a, b = m.group(1), m.group(2)
+        if len(a) > 18 or len(b) > 18:  # (a number that long is not a page or a part number)
+            return [url]
         start, end = int(a), int(b)
         width = len(a) if a.startswith("0") and len(a) > 1 else 0
         step = 1 if end >= start else -1
-        values = [str(n).zfill(width) for n in range(start, end + step, step)]
+        # One at a time, up to the limit: [0-99999999999] must not build its whole list first.
+        values = (str(n).zfill(width) for n in range(start, end + step, step))
     else:
         a, b = (m.group(3), m.group(4)) if m.group(3) else (m.group(5), m.group(6))
         step = 1 if ord(b) >= ord(a) else -1
-        values = [chr(c) for c in range(ord(a), ord(b) + step, step)]
+        values = (chr(c) for c in range(ord(a), ord(b) + step, step))
     out: list[str] = []
+    if limit <= 0:
+        return out
     for v in values:
         for link in expand(head + v + tail, limit - len(out)):
             out.append(link)

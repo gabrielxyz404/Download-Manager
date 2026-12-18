@@ -6,6 +6,8 @@ import socket
 import tempfile
 import time
 import unittest
+
+from flowdl.bridge import bridge_key
 from pathlib import Path
 from unittest import mock
 
@@ -96,7 +98,8 @@ class BridgeRequestTests(unittest.TestCase):
         try:
             s = socket.create_connection(("127.0.0.1", b.port), 5)
             body = b'{"url": "http://a.com/f.zip"}'
-            s.sendall(b"POST /add HTTP/1.1\r\nX-FlowDL: 1\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+            s.sendall(b"POST /add HTTP/1.1\r\nX-FlowDL: 1\r\nX-FlowDL-Key: " + bridge_key().encode() +
+                      b"\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
             s.settimeout(5)
             self.assertTrue(s.recv(100).startswith(b"HTTP/1.1 500"))
             s.close()

@@ -1,5 +1,23 @@
 # Novidades do Flow Downloads
 
+## 0.9.33
+
+**Correções de segurança** (depois de uma auditoria de segurança à app e à extensão)
+
+⚠️ **Atualiza também a extensão** (versão 0.9.15): em brave://extensions, carrega em ↻ na extensão Flow Downloads (ou instala a nova). A app passou a exigir uma chave secreta que só a extensão nova sabe pedir; a antiga deixa de conseguir mandar downloads para a app.
+
+- **Ligação com o navegador protegida por uma chave**: cada utilizador do computador tem a sua chave, num ficheiro que só ele pode ler. Sem ela, nenhum outro programa consegue mandar a app baixar, pausar ou apagar coisas. E a extensão só envia os teus cookies de login depois de a app provar que tem a chave (antes, qualquer programa que ocupasse a porta da app os recebia).
+- A extensão só aceita ordens do seu próprio menu; as páginas da internet só podem pedir "este link fica no navegador".
+- **Comando no fim do download**: um nome de ficheiro ou um link com símbolos como `&`, `%`, `|` ou `$( )` já não consegue correr comandos (no Windows e no Linux).
+- **Logins e cookies** já não seguem um redirecionamento para outra porta, nem de https para http (onde qualquer pessoa na mesma rede os podia ler).
+- Nomes de ficheiro com caracteres invisíveis que trocam a ordem do texto (um `.exe` disfarçado de `.jpg`) ficam limpos.
+- Um ficheiro comprimido feito para crescer sem fim ao abrir é parado antes de encher o disco.
+- Listas de links em série enormes (`[0-99999999999]`), vídeos DASH com milhões de partes e partes de vídeo grandes já não enchem a memória.
+- A lista de downloads (que guarda cookies) fica só legível por ti desde o primeiro byte.
+- Torrents: "excluir com os ficheiros" nunca apaga nada fora da pasta do torrent.
+- A pergunta "Download repetido" vinda do navegador não rouba o teclado, e Enter baixa de novo em vez de abrir o ficheiro antigo.
+- O caminho que a extensão diz onde guardou o ficheiro tem de ser do mesmo tipo do download.
+
 ## 0.9.32
 
 **Melhorias de design** (depois de uma análise de usabilidade e acessibilidade)

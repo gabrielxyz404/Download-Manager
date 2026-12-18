@@ -4,6 +4,8 @@ import tempfile
 import threading
 import time
 import unittest
+
+from flowdl.bridge import bridge_key
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -124,7 +126,7 @@ class FeatureTests(unittest.TestCase):
                     return e.code
 
             ext = "chrome-extension://iomfaojagjphjdphkipgejgebijmpfph"  # our extension (fixed ID)
-            ok = {"X-FlowDL": "1", "Content-Type": "application/json", "Origin": ext}
+            ok = {"X-FlowDL": "1", "X-FlowDL-Key": bridge_key(), "Content-Type": "application/json", "Origin": ext}
             self.assertEqual(post(ok, {"url": "https://a/b.zip", "cookies": "k=v"}), 200)
             # Not "null" (a web page can send it: sandboxed iframe, data: page), not another
             # extension. Found in an audit: a site could push downloads with Origin: null.

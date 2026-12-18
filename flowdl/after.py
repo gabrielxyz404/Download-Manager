@@ -137,20 +137,55 @@ def command_for(template: str, path: str, url: str = "") -> list[str] | str:
     names with spaces or symbols are passed as one argument and never run as commands)."""
     values = {"ficheiro": path, "pasta": os.path.dirname(path), "nome": os.path.basename(path), "url": url}
     if os.name == "nt":
+        shell = _shell_of(template)
         filled = template
         for k, v in values.items():
-            filled = filled.replace("{" + k + "}", _win_quote(v))
+            # cmd.exe reads %...% before it looks at quotes, and PowerShell runs $(...) inside
+            # them, so a value given to a shell goes in an environment variable instead (see
+            # _env_for): it is expanded once and what it holds is never read as code. Other
+            # programs get the value in quotes.
+            name = "FLOWDL_" + k.upper()
+            filled = filled.replace("{" + k + "}", f'"%{name}%"' if shell == "cmd" else f"$env:{name}"
+                                    if shell == "powershell" else _win_quote(v))
         return filled
     parts = shlex.split(template)
-    return [p.format_map(_Keep(values)) for p in parts]
+    out = []
+    for p in parts:
+        if p in ("{" + k + "}" for k in values):
+            out.append(p.format_map(_Keep(values)))  # the whole argument: given as it is (no shell)
+        else:
+            # Inside a longer argument (sh -c "notify-send {nome}") the value is read by a
+            # shell: quoted, so ; $() ` in a server-chosen name stay text.
+            out.append(p.format_map(_Keep({k: shlex.quote(v) for k, v in values.items()})))
+    return out
+
+
+def _shell_of(template: str) -> str:
+    """Windows: "cmd" when the program is cmd.exe or a .bat / .cmd file (which Windows runs
+    with cmd.exe), "powershell" for PowerShell, else ""."""
+    t = template.strip()
+    program = t[1:].split('"', 1)[0] if t.startswith('"') else (t.split(None, 1)[0] if t else "")
+    name = os.path.basename(program.replace("\\", "/")).lower()
+    if name in ("cmd", "cmd.exe") or name.endswith((".bat", ".cmd")):
+        return "cmd"
+    if name in ("powershell", "powershell.exe", "pwsh", "pwsh.exe"):
+        return "powershell"
+    return ""
+
+
+def _env_for(path: str, url: str = "") -> dict:
+    env = dict(os.environ)
+    for k, v in {"ficheiro": path, "pasta": os.path.dirname(path), "nome": os.path.basename(path),
+                 "url": url}.items():
+        env["FLOWDL_" + k.upper()] = v.replace('"', "")  # (quotes cannot end our "...")
+    return env
 
 
 def _win_quote(value: str) -> str:
-    """Always in double quotes: inside them cmd.exe (a .bat, "cmd /c ...") treats & | ^ < >
-    as plain text, and programs get one argument. (subprocess.list2cmdline only quotes values
-    with spaces: a server-chosen name like "x&calc.zip" or a link with "&" ran commands.)
-    Quotes cannot be in Windows names and are dropped from links; backslashes at the end are
-    doubled so they do not escape the closing quote."""
+    """Always in double quotes, for a program that is not cmd.exe (cmd gets the values through
+    environment variables: it would expand %VAR% inside quotes). Quotes cannot be in Windows
+    names and are dropped from links; backslashes at the end are doubled so they do not escape
+    the closing quote."""
     value = value.replace('"', "")
     value = re.sub(r"(\\+)$", r"\1\1", value)
     return f'"{value}"'
@@ -163,7 +198,7 @@ class _Keep(dict):
 
 def run_command(template: str, path: str, url: str = "") -> str:
     try:
-        subprocess.Popen(command_for(template, path, url), creationflags=_NO_WINDOW)
+        subprocess.Popen(command_for(template, path, url), creationflags=_NO_WINDOW, env=_env_for(path, url))
     except (OSError, ValueError) as exc:
         return f"o comando falhou ({exc})"
     return ""

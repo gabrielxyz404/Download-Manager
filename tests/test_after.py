@@ -117,8 +117,43 @@ class CommandTests(unittest.TestCase):
         with mock.patch.object(after.os, "name", "nt"):
             cmd = after.command_for("cmd /c echo {nome} {url} {pasta}", os.path.join("d", "x&calc.zip"),
                                     'https://a/?a=1&b="2"|c^')
-        self.assertEqual(cmd, 'cmd /c echo "x&calc.zip" "https://a/?a=1&b=2|c^" "d"')
+        # cmd.exe expands %VAR% inside quotes (a link with %CMDCMDLINE:~-1% made its own quote):
+        # values reach it in environment variables, never in the command line
+        self.assertEqual(cmd, 'cmd /c echo "%FLOWDL_NOME%" "%FLOWDL_URL%" "%FLOWDL_PASTA%"')
+        env = after._env_for(os.path.join("d", "x&calc.zip"), 'https://a/?a=1&b="2"|c^')
+        self.assertEqual(env["FLOWDL_URL"], "https://a/?a=1&b=2|c^")
+        self.assertEqual(env["FLOWDL_NOME"], "x&calc.zip")
+        with mock.patch.object(after.os, "name", "nt"):
+            self.assertEqual(after.command_for('"C:\\x\\fim.bat" {url}', "a.zip", "u"), '"C:\\x\\fim.bat" "%FLOWDL_URL%"')
+            self.assertEqual(after.command_for("powershell -c Write-Output {nome}", "a b.zip"),
+                             "powershell -c Write-Output $env:FLOWDL_NOME")
+            self.assertEqual(after.command_for("programa.exe {nome}", "x%PATH%&y.zip"), 'programa.exe "x%PATH%&y.zip"')
         self.assertEqual(after._win_quote("C:\\pasta\\"), '"C:\\pasta\\\\"')  # \ before the quote
+
+    @unittest.skipUnless(os.name == "nt", "cmd.exe")
+    def test_cmd_does_not_expand_what_a_link_holds(self):
+        with tempfile.TemporaryDirectory() as d:
+            out, pwned = os.path.join(d, "saida.txt"), os.path.join(d, "pwned.txt")
+            path = os.path.join(d, "x.zip")
+            open(path, "wb").close()
+            url = f'http://x/a%CMDCMDLINE:~-1%&echo sim>"{pwned}"&rem .zip'
+            subprocess.run(after.command_for(f'cmd /c echo {{url}}>"{out}"', path, url),
+                           env=after._env_for(path, url), timeout=30)
+            self.assertFalse(os.path.exists(pwned))
+            with open(out, encoding="mbcs") as f:
+                self.assertIn("CMDCMDLINE", f.read())
+
+    @unittest.skipIf(os.name == "nt", "a POSIX shell")
+    def test_shell_reads_a_server_name_as_text(self):
+        """Found in an audit: sh -c "... {nome}" ran ; $() in a server-chosen name."""
+        with tempfile.TemporaryDirectory() as d:
+            out, pwned = os.path.join(d, "saida.txt"), os.path.join(d, "pwned")
+            path = os.path.join(d, f"x;touch {pwned};$(touch {pwned}).zip")
+            cmd = after.command_for(f'sh -c "echo {{nome}} > {out}"', path)
+            subprocess.run(cmd, timeout=30)
+            self.assertFalse(os.path.exists(pwned))
+            with open(out) as f:
+                self.assertEqual(f.read().strip(), os.path.basename(path))
 
     @unittest.skipUnless(os.name == "nt", "cmd.exe")
     def test_cmd_receives_the_ampersand_as_text(self):
@@ -127,7 +162,7 @@ class CommandTests(unittest.TestCase):
             path = os.path.join(d, "x&y.zip")
             open(path, "wb").close()
             subprocess.run(after.command_for(f'cmd /c echo {{url}}>"{out}"', path, "https://a/?a=1&b=2"),
-                           timeout=30)
+                           env=after._env_for(path, "https://a/?a=1&b=2"), timeout=30)
             with open(out, encoding="mbcs") as f:
                 self.assertIn("a=1&b=2", f.read())
 

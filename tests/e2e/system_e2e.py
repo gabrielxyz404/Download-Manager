@@ -94,11 +94,22 @@ def ping() -> bool:
         return False
 
 
+KEY_DIR: list[Path] = []  # the running app's settings folder (its bridge.key)
+
+
+def key() -> str:
+    try:
+        return (KEY_DIR[-1] / "FlowDownloads" / "bridge.key").read_text().strip()
+    except (IndexError, OSError):
+        return ""
+
+
 def post(path: str, payload: dict) -> bool:
     body = json.dumps(payload).encode()
     try:
         with socket.create_connection(("127.0.0.1", 17890), timeout=3) as s:
-            s.sendall(f"POST {path} HTTP/1.1\r\nX-FlowDL: 1\r\nContent-Type: application/json\r\n"
+            s.sendall(f"POST {path} HTTP/1.1\r\nX-FlowDL: 1\r\nX-FlowDL-Key: {key()}\r\n"
+                      "Content-Type: application/json\r\n"
                       f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
             return s.recv(100).startswith(b"HTTP/1.1 200")
     except OSError:
@@ -127,6 +138,7 @@ class App:
         current.update({"dest_dir": str(dl), "background_hint_shown": True, **settings})
         path.write_text(json.dumps(current))
         self.env = {**os.environ, "XDG_CONFIG_HOME": str(cfg), "APPDATA": str(cfg)}
+        KEY_DIR.append(cfg)
 
     def start(self, *args: str) -> subprocess.Popen:
         proc = subprocess.Popen([APP_PY, LAUNCHER, *args], env=self.env,

@@ -345,7 +345,11 @@ class Connection:
             self.close()
             self.aborted = False
         from . import proxy as proxies
-        first_host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        first = urllib.parse.urlsplit(url)
+        first_host = (first.hostname or "").lower()
+        first_scheme = first.scheme.lower()
+        first_port = first.port or (443 if first_scheme == "https" else 80)
+        seen_https = first_scheme == "https"
         auth_tries = 0
         for _ in range(MAX_REDIRECTS + 3):
             parts = urllib.parse.urlsplit(url)
@@ -356,17 +360,25 @@ class Connection:
             host = parts.hostname or ""
             if self.key != (scheme, host, port):
                 self._connect(scheme, host, port)
+            # Credentials belong to the first address (scheme, host and port, as curl does); a
+            # move from http to https on the same host keeps them (it is safer). Once a hop was
+            # https, nothing private goes over plain http (a man in the middle would read it).
+            same_site = host.lower() == first_host and (
+                (scheme, port) == (first_scheme, first_port)
+                or (first_scheme == "http" and scheme == "https" and port == 443))
+            downgraded = seen_https and scheme == "http"
+            seen_https = seen_https or scheme == "https"
             path = urllib.parse.urlunsplit(("", "", parts.path or "/", parts.query, ""))
             # (to an HTTP proxy, the whole address - never with the user / password in it)
             target = without_userinfo(url) if self.via_proxy_http else path
             hdrs = {"Host": parts.netloc.rsplit("@", 1)[-1], "Accept-Encoding": "identity"}
             for k, v in headers.items():
-                if k.lower() in SENSITIVE and host.lower() != first_host:
-                    continue  # another site: do not hand it our credentials
+                if k.lower() in SENSITIVE and (not same_site or downgraded):
+                    continue  # another site (or plain http after https): not our credentials
                 hdrs[k] = v
             if cookies is not None:
                 hdrs = {k: v for k, v in hdrs.items() if k.lower() != "cookie"}
-                if cookies.get(host.lower()):
+                if cookies.get(host.lower()) and not downgraded:
                     hdrs["Cookie"] = cookies[host.lower()]
             route = getattr(self, "route", None)
             if self.via_proxy_http and route is not None:
@@ -375,7 +387,7 @@ class Connection:
                 answer = pcreds.header("POST" if post else "GET", target) if pcreds else None
                 if answer:
                     hdrs["Proxy-Authorization"] = answer
-            creds = _site_credentials(parts) if host.lower() == first_host else None
+            creds = _site_credentials(parts) if same_site and not downgraded else None
             if creds and not any(k.lower() == "authorization" for k in hdrs):
                 answer = creds.header("POST" if post else "GET", target)
                 if answer:

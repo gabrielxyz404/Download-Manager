@@ -44,6 +44,7 @@ function startApp(waitMs = 15000) {
           if (err && /not found|forbidden|not allowed|n[ãa]o encontrado/i.test(err.message || "")) missing = true;
         });
         port.onMessage.addListener(() => {});
+        port.postMessage({ want: "start" });
       } catch {
         return false;
       }
@@ -63,26 +64,79 @@ async function appAliveOrStart() {
   return startApp();
 }
 
+// The app and this extension share a secret key. The app keeps it in a file only this user
+// can read; the extension gets it from the browser's native messaging (which only starts the
+// program this user installed, and only for this extension). Every request carries it, so no
+// other program or user of this computer can command the app; and before anything is sent,
+// the app proves it has it (HMAC of a random value), so nothing - cookies above all - goes to
+// another program that took the app's port.
+let appKey = null;
+let verifiedAt = 0;
+let pingInfo = null; // the last /ping answer of the real app
+
+async function loadKey(fresh = false) {
+  if (!fresh && appKey) return appKey;
+  if (!fresh) {
+    const { appKey: kept } = await chrome.storage.session.get("appKey");
+    if (kept) return (appKey = kept);
+  }
+  try {
+    const r = await chrome.runtime.sendNativeMessage(HOST, { want: "key" });
+    if (r && typeof r.key === "string" && r.key.length >= 20) {
+      appKey = r.key;
+      await chrome.storage.session.set({ appKey });
+      return appKey;
+    }
+  } catch {}
+  return null;
+}
+
+async function hmacHex(key, text) {
+  const enc = new TextEncoder();
+  const k = await crypto.subtle.importKey("raw", enc.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(text)));
+  return Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 async function pingOnce() {
   try {
+    const nonce = crypto.randomUUID();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 800);
-    const r = await fetch(APP + "/ping", { headers: HEADERS, signal: ctrl.signal });
+    const r = await fetch(APP + "/ping", { headers: { ...HEADERS, "X-FlowDL-Nonce": nonce }, signal: ctrl.signal });
     clearTimeout(timer);
-    return r.ok;
+    if (!r.ok) return false;
+    const info = await r.json();
+    for (const fresh of [false, true]) { // (the key may have changed: ask for it once more)
+      const key = await loadKey(fresh);
+      if (!key) return false;
+      if (typeof info.proof === "string" && info.proof === await hmacHex(key, nonce)) {
+        verifiedAt = Date.now();
+        pingInfo = info;
+        return true;
+      }
+    }
+    return false; // something answers on the app's port, but it is not the app
   } catch {
     return false;
   }
 }
 
+// Headers for a request to the app: only after the app proved itself in the last seconds.
+async function authHeaders(extra = {}) {
+  if (!appKey || Date.now() - verifiedAt > 20000) {
+    if (!(await pingOnce())) return null;
+  }
+  return { ...HEADERS, "X-FlowDL-Key": appKey, ...extra };
+}
+
 async function postApp(path, payload, tries = 4) {
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(APP + path, {
-        method: "POST",
-        headers: { ...HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const headers = await authHeaders({ "Content-Type": "application/json" });
+      if (!headers) return false;
+      const r = await fetch(APP + path, { method: "POST", headers, body: JSON.stringify(payload) });
+      if (r.status === 403) verifiedAt = 0; // (a new key: check again next time)
       return r.ok;
     } catch {
       if (i < tries - 1) await sleep(350);
@@ -96,11 +150,13 @@ let lastFailure = ""; // why the last request to the app failed (shown in the po
 async function postJson(path, payload, tries = 4) {
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(APP + path, {
-        method: "POST",
-        headers: { ...HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const headers = await authHeaders({ "Content-Type": "application/json" });
+      if (!headers) {
+        lastFailure = "a app não respondeu com a chave certa (reinstale ou abra o Flow Downloads)";
+        return null;
+      }
+      const r = await fetch(APP + path, { method: "POST", headers, body: JSON.stringify(payload) });
+      if (r.status === 403) verifiedAt = 0;
       lastFailure = r.ok ? "" : `a app respondeu ${r.status} a ${path}`;
       return r.ok ? await r.json() : null;
     } catch (e) {
@@ -423,7 +479,9 @@ async function waitForApp(rid, original, since = Date.now()) {
     }
     let st = null;
     try {
-      const r = await fetch(`${APP}/request/${rid}`, { headers: HEADERS }); // answers within a few s
+      const headers = await authHeaders();
+      if (!headers) throw new Error("app"); // (not there now: try again in a moment)
+      const r = await fetch(`${APP}/request/${encodeURIComponent(rid)}`, { headers }); // answers within a few s
       if (!r.ok) {
         if (original) await giveBack(original, `a app respondeu ${r.status}`);
         return;
@@ -440,6 +498,10 @@ async function waitForApp(rid, original, since = Date.now()) {
     if (st.state === "started" && !st.stream) { // the app keeps the file (not shown in the browser's list)
       await dropOriginal(original);
       if (original) await note(original.label, "baixado pela app ✔ (guardado pela app)");
+      return;
+    }
+    if (st.state === "started" && !/^\/stream\/[A-Za-z0-9_-]+$/.test(String(st.stream))) {
+      if (original) await giveBack(original, "resposta estranha da app");
       return;
     }
     if (st.state === "started") { // the app is receiving the file: the browser shows the app's copy
@@ -563,17 +625,19 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(updateBadge);
 
 // Messages from the popup (toolbar button).
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // Pages' content scripts (bypass.js) may only say "keep this link in the browser"; every
+  // other message must come from this extension's own pages (the popup, also when opened in a
+  // tab). A content script's sender.url is the web page's address, never one of ours.
+  if (!msg || typeof msg !== "object" || sender.id !== chrome.runtime.id) return false;
+  const fromPopup = typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL(""));
+  if (!fromPopup && msg.type !== "bypass") return false;
+  if (msg.type === "bypass" && typeof msg.url !== "string") return false;
   (async () => {
     if (msg.type === "status") {
       const app = await appAlive(2);
       let extensionOk = true;
-      if (app) {
-        try {
-          const r = await fetch(APP + "/ping", { headers: HEADERS });
-          extensionOk = (await r.json()).extension_ok !== false;
-        } catch {}
-      }
+      if (app && pingInfo) extensionOk = pingInfo.extension_ok !== false;
       sendResponse({ enabled: await isEnabled(), app, extensionOk });
     } else if (msg.type === "bypass") { // Alt+click on a link (bypass.js)
       await rememberBypass(msg.url);

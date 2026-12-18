@@ -44,10 +44,15 @@ def wait_for(fn, secs=20.0, step=0.25):
     return False
 
 
+KEY_FILE: list[Path] = []  # the app's bridge.key (made by the app when it starts)
+
+
 def call(method: str, path: str, payload: dict | None = None, timeout=25) -> tuple[int, bytes]:
     body = json.dumps(payload or {}).encode() if method == "POST" else b""
+    key = KEY_FILE[0].read_text().strip() if KEY_FILE and KEY_FILE[0].exists() else ""
     with socket.create_connection(("127.0.0.1", PORT), timeout=timeout) as s:
-        s.sendall(f"{method} {path} HTTP/1.1\r\nHost: x\r\nX-FlowDL: 1\r\nContent-Type: application/json\r\n"
+        s.sendall(f"{method} {path} HTTP/1.1\r\nHost: x\r\nX-FlowDL: 1\r\nX-FlowDL-Key: {key}\r\n"
+                  "Content-Type: application/json\r\n"
                   f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
         data = b""
         while True:
@@ -162,6 +167,7 @@ def main() -> int:
         "dest_dir": str(dl), "background_hint_shown": True, "confirm_browser": False,
         "show_progress_window": False}))
     env = {**os.environ, "APPDATA": str(cfg), "XDG_CONFIG_HOME": str(cfg)}
+    KEY_FILE.append(cfg / "FlowDownloads" / "bridge.key")
 
     env["FLOWDL_DEBUG"] = "1"
     proc = subprocess.Popen(cmd + ["--background"], env=env)

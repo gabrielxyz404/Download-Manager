@@ -8,6 +8,7 @@ const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
 const { spawn, spawnSync } = require("child_process");
+const { registerKeyHost } = require("./keyhost");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const EXT = path.join(ROOT, "browser-extension");
@@ -86,6 +87,7 @@ const leftovers = () => (fs.existsSync(DL) ? fs.readdirSync(DL, { recursive: tru
   await new Promise((r) => site.listen(8772, "127.0.0.1", r));
   const SITE = "http://127.0.0.1:8772";
   check("App arranca", await startApp());
+  const keyHost = registerKeyHost(WORK, CFG, APP_PY);
   const ctx = await chromium.launchPersistentContext(path.join(WORK, "profile"), {
     headless: false, acceptDownloads: true, downloadsPath: BROWSER_DL,
     args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
