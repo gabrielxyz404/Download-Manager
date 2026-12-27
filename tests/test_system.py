@@ -156,6 +156,17 @@ class DropTargetTests(unittest.TestCase):
         root.update()
         data = ctypes.c_void_p()
         ctypes.oledll.ole32.OleGetClipboard(ctypes.byref(data))
+
+        def clean():  # (the other tests use the clipboard: leave it empty, and let go of it)
+            vtbl = ctypes.cast(ctypes.cast(data, ctypes.POINTER(ctypes.c_void_p))[0],
+                               ctypes.POINTER(ctypes.c_void_p))
+            ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])(data)
+            root.clipboard_clear()
+            root.update()
+            ctypes.windll.user32.OpenClipboard(None)
+            ctypes.windll.user32.EmptyClipboard()
+            ctypes.windll.user32.CloseClipboard()
+        self.addCleanup(clean)
         effect = ctypes.c_ulong(0)
         target._funcs[3](ctypes.addressof(target._obj), data, 0, 0, ctypes.byref(effect))  # DragEnter
         self.assertEqual(effect.value, 1)

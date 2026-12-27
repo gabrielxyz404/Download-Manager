@@ -69,7 +69,7 @@ class OnlineAgainTests(unittest.TestCase):
     def test_restarts_once_the_server_can_be_reached(self):
         port = free_port()
         task = self.m.add(f"http://127.0.0.1:{port}/f.bin", self.tmp.name, 2)
-        self.assertTrue(wait(lambda: task.status == Status.ERROR))
+        self.assertTrue(wait(lambda: task.status == Status.ERROR, 120))  # (Windows retries a refused connection)
         self.assertTrue(task.network_failed, task.error)
         time.sleep(0.5)
         self.assertEqual(task.status, Status.ERROR)  # nobody there yet: it waits
@@ -87,14 +87,14 @@ class OnlineAgainTests(unittest.TestCase):
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
         task = self.m.add(f"http://127.0.0.1:{srv.server_port}/nao.bin", self.tmp.name, 2)
-        self.assertTrue(wait(lambda: task.status == Status.ERROR))
+        self.assertTrue(wait(lambda: task.status == Status.ERROR, 120))  # (Windows retries a refused connection)
         self.assertFalse(task.network_failed)
         self.assertNotIn(task.id, self.m._net_waiting)
 
     def test_setting_off(self):
         self.m.retry_when_online = False
         task = self.m.add(f"http://127.0.0.1:{free_port()}/f.bin", self.tmp.name, 2)
-        self.assertTrue(wait(lambda: task.status == Status.ERROR))
+        self.assertTrue(wait(lambda: task.status == Status.ERROR, 120))  # (Windows retries a refused connection)
         self.assertNotIn(task.id, self.m._net_waiting)
 
     def test_what_counts_as_the_network(self):
