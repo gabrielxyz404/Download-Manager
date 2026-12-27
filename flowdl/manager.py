@@ -39,6 +39,10 @@ def _task_from_dict(d: dict):
     return DownloadTask.from_dict(d)
 
 
+NET_PROBE_S = 20     # while a download waits for the internet: how often to look
+NET_RETRY_MAX = 5    # times one download is restarted that way (per run of the app)
+
+
 class DownloadManager:
     def __init__(self, max_active: int = 3, db_path: str | Path | None = None,
                  auto_resume: bool = False):
@@ -56,6 +60,11 @@ class DownloadManager:
         self._signature: tuple = ()
         self.folder_rules = None  # (base folder, category rules) -> category folders, or None
         self.on_change = None  # set by the service: called when a download stops/finishes
+        self.retry_when_online = True  # a download that failed for lack of internet restarts once it is back
+        self._net_waiting: set[str] = set()
+        self._net_tries: dict[str, int] = {}
+        self._net_thread: threading.Thread | None = None
+        self._net_stop = threading.Event()
         self.host_limits: dict = {}  # user's max connections per site ("lento.com": 2)
         self.keep_awake = True      # Windows must not go to sleep in the middle of downloads
         self.mark_internet = True   # finished files carry Windows' "came from the internet" mark
@@ -183,8 +192,63 @@ class DownloadManager:
         self.save()
 
     def _task_done(self, task) -> None:
+        if task.status == Status.ERROR and getattr(task, "network_failed", False) and self.retry_when_online:
+            self._wait_for_network(task)
         if self.on_change:
             self.on_change(task)
+
+    # -- "the internet is back": downloads that failed for lack of it start again by themselves
+    def _wait_for_network(self, task) -> None:
+        with self._lock:
+            tries = self._net_tries.get(task.id, 0)
+            if tries >= NET_RETRY_MAX:
+                return  # (it failed again and again even with a line: leave it to the user)
+            self._net_tries[task.id] = tries + 1
+            self._net_waiting.add(task.id)
+            if self._net_thread is None or not self._net_thread.is_alive():
+                self._net_thread = threading.Thread(target=self._network_watch, name="net-watch", daemon=True)
+                self._net_thread.start()
+
+    def _network_watch(self) -> None:
+        """Only while some download waits for the line: every NET_PROBE_S, a quick connection to
+        its server (nothing is downloaded). Once it answers, the download is queued again."""
+        while not self._net_stop.wait(NET_PROBE_S):
+            with self._lock:
+                waiting = [t for t in self.tasks if t.id in self._net_waiting and t.status == Status.ERROR]
+                self._net_waiting = {t.id for t in waiting}
+                if not waiting:
+                    self._net_thread = None
+                    return
+            back = [t for t in waiting if self._reachable(t.url)]
+            if back:
+                with self._lock:
+                    for t in back:
+                        self._net_waiting.discard(t.id)
+                        if t.status == Status.ERROR:
+                            t.status = Status.QUEUED
+                self.tick()
+                if self.on_change:
+                    for t in back:
+                        self.on_change(t)
+
+    @staticmethod
+    def _reachable(url: str) -> bool:
+        import socket
+        import urllib.parse
+        try:
+            parts = urllib.parse.urlsplit(url)
+            host = parts.hostname
+            port = parts.port or (443 if parts.scheme == "https" else 21 if parts.scheme == "ftp" else 80)
+            if not host:
+                return False
+            from . import proxy
+            route = proxy.route(parts.scheme, host)
+            if route is not None and route.host:
+                host, port = route.host, route.port  # (through a proxy: the proxy must answer)
+            with socket.create_connection((host, port), timeout=5):
+                return True
+        except (OSError, ValueError):
+            return False
 
     def find_duplicate(self, url: str, final_url: str | None = None):
         """A download of the same link already in the list (the most recent one), or None.
@@ -229,9 +293,14 @@ class DownloadManager:
     def resume(self, task: DownloadTask) -> None:
         if task.status in (Status.PAUSED, Status.ERROR):
             task.status = Status.QUEUED
+        elif task.is_running() and getattr(getattr(task, "_stop", None), "is_set", lambda: False)():
+            # Paused a moment ago and still stopping (its status is not "Pausado" yet): resume it
+            # as soon as it has stopped, instead of ignoring the click.
+            task.resume_when_stopped = True
         self.tick()
 
     def pause(self, task: DownloadTask) -> None:
+        task.resume_when_stopped = False
         task.pause()
         self.save()
 
@@ -322,6 +391,7 @@ class DownloadManager:
     def pause_queue(self, queue: str) -> None:
         for t in list(self.tasks):
             if self.queue_of(t) == queue:
+                t.resume_when_stopped = False
                 t.pause()
         self.save()
 
@@ -331,6 +401,7 @@ class DownloadManager:
 
     def pause_all(self) -> None:
         for t in list(self.tasks):
+            t.resume_when_stopped = False
             t.pause()
         for t in list(self.tasks):
             t.wait(5)
@@ -338,6 +409,7 @@ class DownloadManager:
 
     def shutdown(self) -> None:
         """Pause everything for app exit, remembering what was active for next start."""
+        self._net_stop.set()
         self._resume_ids = {t.id for t in self.tasks
                             if t.is_running() or t.status in (Status.QUEUED, Status.CONNECTING)}
         self.pause_all()
@@ -350,6 +422,11 @@ class DownloadManager:
                 if t.is_running():
                     q = self.queue_of(t)
                     running[q] = running.get(q, 0) + 1
+            for t in self.tasks:
+                if getattr(t, "resume_when_stopped", False) and not t.is_running():
+                    t.resume_when_stopped = False
+                    if t.status == Status.PAUSED:
+                        t.status = Status.QUEUED
             for t in self.tasks:  # each queue up to its own limit
                 q = self.queue_of(t)
                 if t.status == Status.QUEUED and not t.is_running() and running.get(q, 0) < self.limit_of(q):

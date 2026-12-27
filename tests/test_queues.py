@@ -63,6 +63,27 @@ class QueueTests(unittest.TestCase):
         self.m.pause_queue("night")
         self.assertFalse(any(t.running for t in self.m.tasks))
 
+    def test_resume_right_after_pause_is_not_lost(self):
+        """Pausar and at once Retomar: the download was still stopping (not "Pausado" yet) and the
+        click was ignored - it stayed paused (seen in the Windows soak run)."""
+        import threading
+        t = FakeTask(1)
+        t._stop = threading.Event()
+        self.m.tasks = [t]
+        self.m.tick()
+        t._stop.set()                 # paused: still closing its connections
+        self.m.resume(t)
+        self.assertTrue(t.resume_when_stopped)
+        t.running, t.status = False, Status.PAUSED  # ... now it has stopped
+        self.m.tick()
+        self.assertEqual(t.status, Status.DOWNLOADING)  # queued again and started
+        # pausing again cancels a resume still waiting
+        t._stop.set()
+        self.m.resume(t)
+        self.m.pause(t)
+        self.m.tick()
+        self.assertEqual(t.status, Status.PAUSED)
+
     def test_queue_is_kept_in_the_list(self):
         m = DownloadManager(max_active=2, db_path=Path(self.tmp.name) / "db2.json")
         m.queue_limits = {"night": 1}

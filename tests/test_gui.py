@@ -410,6 +410,126 @@ class GuiTests(unittest.TestCase):
         app._drag_end(type("E", (), {"y": bx[1] + bx[3] - 2})())
         self.assertEqual(app.tree.get_children()[-1], first)
 
+    def test_speed_graph_while_downloading(self):
+        app = self.open_app()
+        Handler.delay = 0.2
+        app.add_download(self.base + "/grafico.bin", self.dl, 2)
+        task = self.svc.manager.tasks[0]
+        self.select(task)
+        self.assertTrue(pump(app, 15, until=lambda: app.details.graph_box.winfo_ismapped()))
+        self.assertIn("VELOCIDADE", app.details.graph_title.cget("text"))
+        self.assertGreater(len(app.details.graph.coords(app.details._line)), 4)
+        task.pause()
+        task.wait(10)
+        pump(app, 1.2)
+        self.assertFalse(app.details.graph_box.winfo_ismapped())
+
+    def test_links_and_files_dropped_on_the_window(self):
+        app = self.open_app()
+        with mock.patch.object(self.gui, "AddDialog") as add:
+            app.dropped("veja https://site.com/um.zip aqui")
+        add.assert_called_once_with(app, "https://site.com/um.zip")
+        app.dropped("https://site.com/a.zip\nhttps://site.com/b.zip")
+        pump(app, 0.1)
+        batch = dialogs(app, self.gui.BatchDialog)
+        self.assertEqual(len(batch), 1)
+        self.assertIn("https://site.com/b.zip", batch[0].text.get("1.0", "end"))
+        batch[0].destroy()
+        shortcut = os.path.join(self.tmp, "atalho.url")
+        with open(shortcut, "w", encoding="utf-8") as f:
+            f.write("[InternetShortcut]\nURL=https://site.com/atalho.iso\n")
+        tor = os.path.join(self.tmp, "linux.torrent")
+        open(tor, "wb").close()
+        with mock.patch.object(self.gui, "AddDialog") as add, mock.patch.object(self.gui, "TorrentDialog") as td:
+            app.dropped("", [shortcut, tor])
+        add.assert_called_once_with(app, "https://site.com/atalho.iso")
+        td.assert_called_once_with(app, tor)
+        with mock.patch.object(self.gui, "TorrentDialog") as td:
+            app.dropped("magnet:?xt=urn:btih:" + "a" * 40)
+        td.assert_called_once()
+        app.dropped("só texto, sem links")
+        self.assertIn("não tem links", app.status_var.get())
+
+    def test_search_in_the_list(self):
+        app = self.open_app()
+        for name in ("relatorio-anual.pdf", "foto-praia.jpg", "relatorio-mensal.pdf"):
+            app.add_download(self.base + "/" + name, self.dl, 2, start=False)
+        pump(app, 0.3)
+        for t in self.svc.manager.tasks:
+            t.filename = t.url.rsplit("/", 1)[1]
+        app._open_search()
+        pump(app, 0.1)
+        self.assertTrue(app.search_bar.winfo_ismapped())
+        app.search_entry.insert(0, "RELATORIO pdf")
+        app._on_search()
+        self.assertEqual(len(app.tree.get_children()), 2)
+        self.assertEqual(app.search_count.cget("text"), "2 downloads")
+        app.search_entry.delete(0, "end")
+        app.search_entry.insert(0, "nada-disto")
+        app._on_search()
+        self.assertEqual(app.tree.get_children(), ())
+        self.assertEqual(app.search_count.cget("text"), "nenhum")
+        app._close_search()
+        pump(app, 0.1)
+        self.assertEqual(len(app.tree.get_children()), 3)
+        self.assertFalse(app.search_bar.winfo_ismapped())
+
+    def test_rename_space_and_enter(self):
+        app = self.open_app()
+        app.url_var.set(self.base + "/renomear.bin")
+        app._quick_add()
+        done = self.svc.manager.tasks[0]
+        self.wait_status(done, "Concluído")
+        old = done.path
+        self.select(done)
+        with mock.patch.object(self.gui.simpledialog, "askstring", return_value="novo nome.bin"):
+            app._rename_file()
+        self.assertEqual(done.filename, "novo nome.bin")
+        self.assertTrue(os.path.isfile(done.path) and not os.path.exists(old))
+        # a name already used in the folder is refused
+        open(os.path.join(os.path.dirname(old), "ocupado.bin"), "wb").close()
+        with mock.patch.object(self.gui.simpledialog, "askstring", return_value="ocupado.bin"), \
+                mock.patch.object(self.gui.messagebox, "showwarning") as warn:
+            app._rename_file()
+        warn.assert_called_once()
+        self.assertEqual(done.filename, "novo nome.bin")
+        # Enter opens it
+        with mock.patch.object(self.gui, "open_path") as op:
+            app.tree.focus_force()
+            app.update()
+            app.tree.event_generate("<Return>")
+            pump(app, 0.1)
+        op.assert_called_once_with(done.path)
+        # Space pauses / resumes a download not finished (renamed before it starts: its name is kept)
+        app.add_download(self.base + "/espaco.bin", self.dl, 2, start=False)
+        pump(app, 0.2)
+        t = next(x for x in self.svc.manager.tasks if x.url.endswith("/espaco.bin"))
+        t.status = "Pausado"
+        self.select(t)
+        with mock.patch.object(self.gui.simpledialog, "askstring", return_value="meu.bin"):
+            app._rename_file()
+        app._toggle_pause()
+        self.wait_status(t, "Concluído")
+        self.assertEqual(os.path.basename(t.path), "meu.bin")
+
+    def test_export_and_import_links(self):
+        app = self.open_app()
+        for i in range(3):
+            app.add_download(self.base + f"/exp{i}.bin", self.dl, 2, start=False)
+        pump(app, 0.2)
+        out = os.path.join(self.tmp, "links.txt")
+        with mock.patch.object(self.gui.filedialog, "asksaveasfilename", return_value=out):
+            app._export_links()
+        with open(out, encoding="utf-8") as f:
+            self.assertEqual(f.read().split(), [self.base + f"/exp{i}.bin" for i in range(3)])
+        with mock.patch.object(self.gui.filedialog, "askopenfilename", return_value=out):
+            app._import_links()
+        pump(app, 0.2)
+        dlg = dialogs(app, self.gui.BatchDialog)
+        self.assertEqual(len(dlg), 1)
+        self.assertIn(self.base + "/exp2.bin", dlg[0].text.get("1.0", "end"))
+        dlg[0].destroy()
+
     def test_drag_to_select_like_explorer(self):
         """Right button pressed and dragged over rows selects them all (the menu then is for all
         of them); from the empty space under the rows the left button does the same."""

@@ -52,7 +52,16 @@ Como consegue isto:
 | Interface personalizável | ✅ painel de detalhes com o **mapa das partes**, filtros na barra lateral ou em botões, colunas à escolha (**⚙ → Colunas**) |
 | Fila de downloads | ✅ número de downloads simultâneos configurável |
 | Capturar links copiados | ✅ ao voltar à janela da app, o link copiado aparece na barra de URL |
-| HTTP / HTTPS | ✅ com várias conexões (FTP ainda não: esses links ficam com o navegador) |
+| HTTP / HTTPS / FTP | ✅ HTTP e HTTPS com várias ligações; FTP e FTPS também (com retoma) |
+| Torrents | ✅ links magnet e ficheiros `.torrent`: escolher que ficheiros baixar, pausar e retomar (**⚙ → Abrir ficheiro .torrent**, ou cole o magnet na barra) |
+| Escolher vários | ✅ Ctrl+clique, Shift+clique, **Ctrl+A**, ou arrastar com o **botão direito** por cima das linhas (como no Explorador); depois Pausar, Retomar ou Excluir todos |
+| Procurar na lista | ✅ **Ctrl+F**: filtra por nome ou site |
+| Atalhos | ✅ **Espaço** pausa/retoma, **Enter** abre, **F2** renomeia, **Delete** exclui, **Ctrl+Shift+Delete** remove os concluídos |
+| Arrastar para a janela | ✅ links do navegador, ficheiros `.torrent`, atalhos `.url` e listas `.txt` (Windows) |
+| Exportar / importar links | ✅ **⚙ → Downloads → Exportar links** (um `.txt`) e **Importar links** |
+| Internet caiu | ✅ o download espera pela ligação; se mesmo assim falhar, **retoma sozinho quando a internet voltar** |
+| Barra de tarefas | ✅ progresso no botão da app na barra de tarefas do Windows (vermelho se um download falhar) |
+| Gráfico de velocidade | ✅ no painel da direita, os últimos 2 minutos do download escolhido |
 | Alt+clique | ✅ segurar **Alt** ao clicar num link deixa esse download com o navegador; no menu da extensão: "Capturar neste site" e "Próximo download fica no navegador" |
 | Abrir a app pelo navegador | ✅ se o Flow Downloads estiver fechado, o navegador abre-o sozinho no próximo download |
 | Checksum | ✅ campo "Checksum" ao adicionar (MD5/SHA-1/SHA-256/SHA-512) e "Verificar checksum..." no menu do botão direito |
@@ -118,6 +127,10 @@ Funciona em navegadores baseados em Chromium: **Brave**, Chrome, Edge, Opera, Vi
 Nos outros navegadores é igual, mudando o endereço: `chrome://extensions`, `edge://extensions`, `opera://extensions`.
 
 Depois de atualizar o Flow Downloads, clique em **↻ (recarregar)** na extensão em `brave://extensions`.
+Desde a versão 0.9.33 a app só aceita a extensão **0.9.15 ou mais recente**: a ligação entre as duas usa
+uma chave secreta (cada utilizador do computador tem a sua), para que nenhum outro programa consiga
+mandar a app baixar coisas nem receber os teus cookies de login. Com uma extensão antiga, os downloads
+ficam no navegador e a app avisa para a atualizar.
 
 O Flow Downloads precisa estar a correr (pode ser em segundo plano). Se estiver fechado, o navegador baixa normalmente.
 No menu da extensão também pode ligar/desligar a captura de downloads (quando desligada aparece "OFF" no ícone).
@@ -186,6 +199,10 @@ Se o servidor não aceita partes, o download é feito com uma conexão só (e n�
 - **Certificado HTTPS inválido**: avisa logo, com uma mensagem clara.
 - **Servidor ocupado** ("tente daqui a X segundos"): espera exatamente o que o servidor pede.
 - **A extensão diz a sua versão**: se estiver desatualizada, a app e o menu da extensão avisam.
+- **Ligação app ↔ extensão com chave secreta**, e a extensão só envia cookies depois de a app provar
+  que tem a chave. Logins e cookies também não seguem um redirecionamento para outra porta, nem de
+  https para http.
+- **Comando no fim do download**: nomes e links com símbolos (`&`, `%`, `|`, `$( )`) não correm comandos.
 
 ## Testes
 

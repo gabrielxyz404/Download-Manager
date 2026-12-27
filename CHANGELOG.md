@@ -1,5 +1,22 @@
 # Novidades do Flow Downloads
 
+## 0.9.35
+
+**Novidades**
+- **Procurar na lista** (**Ctrl+F**, ou ⚙ → Downloads): filtra por nome ou site e diz quantos encontrou. Enter vai para a lista, Esc fecha.
+- **Renomear** um download (**F2**, ou botão direito → Renomear): um concluído é renomeado no disco; um que ainda não terminou fica com o nome novo quando terminar.
+- **Atalhos na lista**: **Espaço** pausa ou retoma os escolhidos, **Enter** abre o ficheiro, **Ctrl+Shift+Delete** remove os concluídos.
+- **Retoma sozinho quando a internet volta**: um download que falhou por falta de ligação (depois de esperar por ela) recomeça logo que o servidor volte a responder. Na lista aparece "Sem ligação: retoma sozinho quando a internet voltar". Pode desligar-se em Configurações → Downloads.
+- **Progresso no botão da barra de tarefas do Windows**, como o Explorador ao copiar. Fica vermelho se um download falhar, até voltares à janela.
+- **Gráfico de velocidade** no painel da direita: os últimos 2 minutos do download escolhido.
+- **Exportar e importar links** (⚙ → Downloads): guarda os links da lista (ou só dos escolhidos) num `.txt`, e volta a carregá-los.
+- **Arrastar para a janela** (Windows): links do navegador, ficheiros `.torrent`, atalhos `.url` e listas `.txt`.
+
+**Correções**
+- Carregar em Pausar e logo a seguir em Retomar deixava o download pausado (o Retomar era ignorado enquanto ele ainda estava a parar).
+- README atualizado: FTP e torrents já funcionam, escolher vários, a chave da extensão (0.9.15).
+- Testes de torrent e o teste longo do Windows mais estáveis; limpeza de código não usado.
+
 ## 0.9.34
 
 **Escolher vários downloads arrastando o rato, como no Explorador do Windows**

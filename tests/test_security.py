@@ -1,7 +1,6 @@
 """Links and login cookies: per-site cookies, expired signed links, cookies on disk."""
 
 import hashlib
-import json
 import os
 import re
 import stat

@@ -115,3 +115,49 @@ class SparseFileTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TaskbarProgressTests(unittest.TestCase):
+    def test_shows_progress_or_does_nothing(self):
+        """Windows: the bar under the app's taskbar button. Elsewhere (or if Windows refuses):
+        nothing happens, and nothing breaks."""
+        from flowdl import system
+        hwnd = 0
+        if os.name == "nt":
+            import ctypes
+            hwnd = ctypes.windll.user32.GetDesktopWindow()  # (any real window: it only has to exist)
+        bar = system.TaskbarProgress(hwnd)
+        if os.name == "nt":
+            self.assertIsNotNone(bar._ptr)
+        for state, done, total in ((system.TBPF_NORMAL, 3, 10), (system.TBPF_NORMAL, 3, 10),
+                                   (system.TBPF_INDETERMINATE, 0, 0), (system.TBPF_ERROR, 1, 1),
+                                   (system.TBPF_NOPROGRESS, 0, 0)):
+            bar.show(state, done, total)
+        bar.close()
+        bar.show(system.TBPF_NORMAL, 1, 2)  # (after close: still harmless)
+
+
+@unittest.skipUnless(os.name == "nt", "Windows: OLE drag and drop")
+class DropTargetTests(unittest.TestCase):
+    def test_window_accepts_dropped_links(self):
+        """A real data object (from the clipboard: the same kind a browser hands over when a
+        link is dragged) goes through DragEnter / Drop as Windows would call them."""
+        import ctypes
+        import tkinter as tk
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.update()
+        got = []
+        target = system.DropTarget(int(root.wm_frame(), 16), lambda text, files: got.append((text, files)))
+        self.addCleanup(target.close)
+        self.assertTrue(target.ok)
+        root.clipboard_clear()
+        root.clipboard_append("https://site.com/arrastado.zip")
+        root.update()
+        data = ctypes.c_void_p()
+        ctypes.oledll.ole32.OleGetClipboard(ctypes.byref(data))
+        effect = ctypes.c_ulong(0)
+        target._funcs[3](ctypes.addressof(target._obj), data, 0, 0, ctypes.byref(effect))  # DragEnter
+        self.assertEqual(effect.value, 1)
+        target._funcs[6](ctypes.addressof(target._obj), data, 0, 0, ctypes.byref(effect))  # Drop
+        self.assertEqual(got, [("https://site.com/arrastado.zip", [])])

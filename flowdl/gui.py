@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+from collections import deque
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import importlib
@@ -19,14 +20,13 @@ from . import grabber, video
 from . import autostart
 from .categories import CATEGORIES, OTHER, default_rules, folder_for, name_from_url, pick_category
 from .engine import Status, format_size, format_time
-from .limiter import GLOBAL_LIMITER  # noqa: F401 (used by the tests)
-from .manager import config_dir
 from .paths import FROZEN, install_dir
 from .scheduler import ACTIONS, shutdown_computer, sleep_computer
-from .settings import DEFAULT_COLUMNS, OLD_DEFAULT_COLUMNS, Settings, clean_queues  # noqa: F401 (re-exported)
+from .settings import DEFAULT_COLUMNS, OLD_DEFAULT_COLUMNS, clean_queues
 from .video import VideoTask
 
 REFRESH_MS = 500
+SPEED_POINTS = 120  # the speed graph shows the last 2 minutes
 VIDEO_SITES = ("youtube.com", "youtu.be", "vimeo.com", "tiktok.com", "instagram.com", "facebook.com",
                "fb.watch", "x.com", "twitter.com", "twitch.tv", "dailymotion.com", "reddit.com",
                "soundcloud.com", "bilibili.com", "kwai.com")
@@ -713,7 +713,7 @@ class BatchDialog(tk.Toplevel):
     """Several links at once: pasted (one per line, or among other text) or a pattern like
     https://site.com/img[001-120].jpg (see batch.py)."""
 
-    def __init__(self, app: "App"):
+    def __init__(self, app: "App", text: str | None = None):
         super().__init__(app)
         self.app = app
         self.title("Adicionar vários links")
@@ -726,9 +726,9 @@ class BatchDialog(tk.Toplevel):
         self.text = tk.Text(frm, height=12, wrap="none", undo=True)
         self.text.pack(fill="both", expand=True, pady=8)
         try:
-            clip = app.clipboard_get()
+            clip = text if text is not None else app.clipboard_get()
             if "://" in clip:
-                self.text.insert("1.0", clip)  # (links just copied: already here)
+                self.text.insert("1.0", clip)  # (links just copied / imported: already here)
         except tk.TclError:
             pass
         row = ttk.Frame(frm)
@@ -2154,6 +2154,7 @@ class DetailsPanel(ttk.Frame):
 
     CELLS, ROWS = 36, 2
     WIDTH = 360
+    GRAPH_H = 54
 
     def __init__(self, app: "App", parent):
         super().__init__(parent, style="Soft.TFrame", padding=(20, 16), width=self.WIDTH + 40)
@@ -2188,6 +2189,14 @@ class DetailsPanel(ttk.Frame):
                       for r in range(self.ROWS) for c in range(self.CELLS)]
         self.legend = ttk.Label(self.map_box, text="■ baixado   ▪ a meio   □ falta", style="SoftMuted.TLabel")
         self.legend.pack(anchor="w", pady=(4, 0))
+        # Speed of the last minutes (while it downloads): a dip or a stall shows at a glance.
+        self.graph_box = ttk.Frame(self.box, style="Soft.TFrame")
+        self.graph_title = ttk.Label(self.graph_box, style="SoftSmall.TLabel")
+        self.graph_title.pack(anchor="w", pady=(6, 4))
+        self.graph = tk.Canvas(self.graph_box, width=self.WIDTH, height=self.GRAPH_H, highlightthickness=0)
+        self.graph.pack(anchor="w")
+        self._area = self.graph.create_polygon(0, 0, 0, 0, 0, 0, width=0)
+        self._line = self.graph.create_line(0, 0, 0, 0, width=2)
         self.buttons = ttk.Frame(self.box, style="Soft.TFrame")
         self.buttons.pack(anchor="w", pady=(16, 0))
         self.primary = ttk.Button(self.buttons, style="Accent.TButton")
@@ -2200,8 +2209,32 @@ class DetailsPanel(ttk.Frame):
         self.show(None)
 
     def recolor(self) -> None:
-        self.canvas.configure(background=self.app.colors["sidebar"])
+        c = self.app.colors
+        self.canvas.configure(background=c["sidebar"])
+        self.graph.configure(background=c["sidebar"])
+        self.graph.itemconfigure(self._line, fill=c["accent"])
+        self.graph.itemconfigure(self._area, fill=c["trough"])
         self._map_key = None
+
+    def _draw_graph(self, t) -> bool:
+        """The speed samples of ``t`` (one a second, see App._sample_speeds); False: nothing to show."""
+        points = list(self.app._speed_hist.get(t.id, ()))
+        if len(points) < 3:
+            return False
+        top = max(points) * 1.15 or 1.0
+        # (the first seconds fill the width too: at least a 30 s scale, up to 2 minutes)
+        n, h, w = max(len(points), 30), self.GRAPH_H, self.WIDTH
+        step = w / (n - 1)
+        start = w - (len(points) - 1) * step
+        line = []
+        for i, v in enumerate(points):
+            line += [start + i * step, h - 2 - (h - 4) * v / top]
+        self.graph.coords(self._line, *line)
+        self.graph.coords(self._area, start, h, *line, w, h)
+        secs = len(points)
+        span = f"{secs} s" if secs < 60 else f"{secs // 60} min"
+        self.graph_title.configure(text=f"VELOCIDADE · ÚLTIMOS {span.upper()} · MÁX {format_size(max(points))}/s")
+        return True
 
     def show(self, task) -> None:
         self.task = task
@@ -2316,6 +2349,10 @@ class DetailsPanel(ttk.Frame):
             self._draw_map(t)
         else:
             self.map_box.pack_forget()
+        if t.is_running() and st == Status.DOWNLOADING and self._draw_graph(t):
+            self.graph_box.pack(anchor="w", fill="x", before=self.buttons)
+        else:
+            self.graph_box.pack_forget()
 
     def _refresh_many(self, tasks) -> None:
         """Several rows chosen (Ctrl/Shift+clique, Ctrl+A): what they hold, and one button for all."""
@@ -2346,6 +2383,7 @@ class DetailsPanel(ttk.Frame):
             buttons.append(("▶ Retomar", app._resume))
         self._buttons(buttons)
         self.map_box.pack_forget()
+        self.graph_box.pack_forget()
 
     def _draw_map(self, t) -> None:
         """Each cell is a slice of the file: filled when downloaded, grey while it is being
@@ -2555,6 +2593,8 @@ class SettingsDialog(tk.Toplevel):
                       app._connections)
             self._check("Retomar downloads ao abrir o Flow Downloads", app.resume_var,
                         lambda: self._set("auto_resume", app.resume_var.get()))
+            self._setting_check("Quando a internet voltar, retomar os downloads que falharam sem ela",
+                                "retry_when_online", self._retry_online)
             self._head("Quando terminar")
             self._row("Abrir, extrair, analisar com o antivírus, correr um comando", "Escolher...",
                       lambda: AfterDialog(app))
@@ -2635,7 +2675,6 @@ class SettingsDialog(tk.Toplevel):
                                     "torrent_links", self._torrent_links)
 
     def _card(self, parent, value: str, name: str, sub: str) -> None:
-        c = self.app.colors
         box = tk.Frame(parent, padx=14, pady=12, cursor="hand2")
         box.pack(side="left", padx=(0, 12))
         canvas = tk.Canvas(box, width=150, height=84, highlightthickness=0, cursor="hand2")
@@ -2697,6 +2736,9 @@ class SettingsDialog(tk.Toplevel):
     def _awake(self) -> None:
         self.app.manager.keep_awake = self.app.settings.keep_awake
 
+    def _retry_online(self) -> None:
+        self.app.manager.retry_when_online = self.app.settings.retry_when_online
+
     def _mark_internet(self) -> None:
         """Takes effect at once, also for downloads already in the list (it used to wait for a
         restart of the app)."""
@@ -2745,6 +2787,7 @@ class App(tk.Tk):
         self._row_names = None  # (category rules, queues) the rows were built with
         self._statuses: dict[str, str] = {t.id: t.status for t in self.manager.tasks}
         self._filter = "all"
+        self._speed_hist: dict = {}  # id -> the last speeds (one a second), for the graph
         self._last_save = time.monotonic()
 
         here = os.path.dirname(__file__)
@@ -2817,6 +2860,12 @@ class App(tk.Tk):
 
     def close_gui(self) -> None:
         """Destroy the window cleanly: cancel pending timers first, so nothing fires afterwards."""
+        if getattr(self, "_taskbar", None) is not None:
+            self._taskbar.close()
+            self._taskbar = None
+        if getattr(self, "_drop", None) is not None:
+            self._drop.close()
+            self._drop = None
         try:
             self.url_var.trace_remove("write", self._url_trace)
         except (tk.TclError, AttributeError, ValueError):
@@ -2863,8 +2912,13 @@ class App(tk.Tk):
         dl.add_command(label="Retomar tudo", command=self.manager.resume_all)
         dl.add_command(label="Pausar tudo", command=self._pause_all)
         dl.add_separator()
+        dl.add_command(label="Procurar na lista", accelerator="Ctrl+F", command=self._open_search)
         dl.add_command(label="Selecionar todos", accelerator="Ctrl+A", command=self._select_all)
-        dl.add_command(label="Remover concluídos da lista...", command=self._clear_finished)
+        dl.add_command(label="Remover concluídos da lista...", accelerator="Ctrl+Shift+Del",
+                       command=self._clear_finished)
+        dl.add_separator()
+        dl.add_command(label="Exportar links para ficheiro...", command=self._export_links)
+        dl.add_command(label="Importar links de ficheiro...", command=self._import_links)
         gear.add_cascade(label="Downloads", menu=dl)
         modes = FlowMenu(gear)
         self.mode_var = tk.StringVar(value=getattr(self.settings, "speed_mode", "max") or "max")
@@ -2911,6 +2965,8 @@ class App(tk.Tk):
         self.bind_all("<Control-N>", lambda _e: BatchDialog(self))  # (Ctrl+Shift+N)
         self.bind_all("<Control-o>", lambda _e: self._open_torrent())
         self.bind("<Control-comma>", lambda _e: self.open_settings())
+        self.bind("<Control-f>", lambda _e: (self._open_search(), "break")[1])
+        self.bind("<Control-F>", lambda _e: (self._open_search(), "break")[1])
         self.bind("<Control-w>", lambda _e: self.close_window())
         self.bind("<Control-q>", lambda _e: self.quit_all())
 
@@ -2994,6 +3050,24 @@ class App(tk.Tk):
         self.pill_buttons: dict[str, ttk.Button] = {}
         table = self.table_frame = ttk.Frame(self.center)
         table.pack(side="bottom", fill="both", expand=True)
+        # Search in the list (Ctrl+F): shown only while in use.
+        self._search = ""
+        self.search_bar = ttk.Frame(self.center, padding=(0, 2, 0, 8))
+        self.search_entry = ttk.Entry(self.search_bar)
+        self.search_entry.pack(side="left", fill="x", expand=True)
+        self.search_hint = tk.Label(self.search_entry, text="Procurar na lista: nome ou site…", anchor="w",
+                                    cursor="xterm")
+        self.search_hint.bind("<Button-1>", lambda _e: self.search_entry.focus_set())
+        self.search_hint.place(x=9, rely=0.5, anchor="w")
+        self.search_count = ttk.Label(self.search_bar, style="Muted.TLabel")
+        self.search_count.pack(side="left", padx=(8, 0))
+        close = ttk.Button(self.search_bar, text="✕", width=3, style="Tool.TButton", command=self._close_search)
+        close.pack(side="left", padx=(4, 0))
+        Tip(close, "Fechar a pesquisa (Esc)")
+        self.search_entry.bind("<KeyRelease>", lambda _e: self._on_search())
+        self.search_entry.bind("<Escape>", lambda _e: self._close_search())
+        self.search_entry.bind("<Return>", lambda _e: self._search_to_list())
+        self.search_entry.bind("<Down>", lambda _e: self._search_to_list())
         self.tree = ttk.Treeview(table, columns=list(COLUMNS), show="headings", selectmode="extended")
         for key, (title, width) in COLUMNS.items():
             self.tree.heading(key, text=title.upper(), anchor="w")
@@ -3008,6 +3082,10 @@ class App(tk.Tk):
 
         self.tree.bind("<Double-1>", lambda _e: self._open_file())
         self.tree.bind("<Delete>", lambda _e: self._remove())
+        self.tree.bind("<Return>", lambda _e: self._open_file())
+        self.tree.bind("<space>", lambda _e: (self._toggle_pause(), "break")[1])
+        self.tree.bind("<F2>", lambda _e: self._rename_file())
+        self.tree.bind("<Control-Shift-Delete>", lambda _e: (self._clear_finished(), "break")[1])
         self.tree.bind("<Control-a>", lambda _e: (self._select_all(), "break")[1])
         self.tree.bind("<Control-A>", lambda _e: (self._select_all(), "break")[1])
         # Right button: a click opens the menu (on release); pressed and dragged, it selects every
@@ -3025,12 +3103,13 @@ class App(tk.Tk):
             self.tree.bind(key, lambda _e, w=where: (self._reorder(w), "break")[1])
 
         self.ctx = FlowMenu(self)
-        self.ctx.add_command(label="Abrir", command=self._open_file)
+        self.ctx.add_command(label="Abrir", accelerator="Enter", command=self._open_file)
         self.ctx.add_command(label="Abrir pasta", command=self._open_folder)
+        self.ctx.add_command(label="Renomear...", accelerator="F2", command=self._rename_file)
         self.ctx.add_command(label="▶ Ver enquanto baixa", command=self._watch)
         self.ctx.add_separator()
-        self.ctx.add_command(label="Retomar", command=self._resume)
-        self.ctx.add_command(label="Pausar", command=self._pause)
+        self.ctx.add_command(label="Retomar", accelerator="Espaço", command=self._resume)
+        self.ctx.add_command(label="Pausar", accelerator="Espaço", command=self._pause)
         self.ctx.add_command(label="Limitar velocidade...", command=self._task_limit)
         order = FlowMenu(self.ctx)
         for text, where, keys in (("Para o topo", "top", "Ctrl+Home"), ("Subir", "up", "Ctrl+↑"),
@@ -3047,7 +3126,8 @@ class App(tk.Tk):
         self.ctx.add_command(label="Baixar no navegador", command=self._to_browser)
         self.ctx.add_separator()
         self.ctx.add_command(label="Selecionar todos", accelerator="Ctrl+A", command=self._select_all)
-        self.ctx.add_command(label="Remover concluídos da lista...", command=self._clear_finished)
+        self.ctx.add_command(label="Remover concluídos da lista...", accelerator="Ctrl+Shift+Del",
+                             command=self._clear_finished)
         self.ctx.add_command(label="Excluir", accelerator="Del", command=self._remove)
         self.menus.append(self.ctx)
 
@@ -3311,6 +3391,8 @@ class App(tk.Tk):
             self.side.configure(style="Side.Treeview")
         if getattr(self, "placeholder", None) is not None:
             self.placeholder.configure(background=c["field"], foreground=c["muted"])
+        if getattr(self, "search_hint", None) is not None:
+            self.search_hint.configure(background=c["field"], foreground=c["muted"])
         for line in getattr(self, "lines", []):
             line.configure(background=c["border"])
         if getattr(self, "details", None) is not None:
@@ -3351,6 +3433,46 @@ class App(tk.Tk):
 
     def open_add_dialog(self, url: str = "") -> None:
         AddDialog(self, url or self.url_var.get().strip())
+
+    def dropped(self, text: str = "", files: list | None = None) -> None:
+        """Links or files dragged onto the window (see system.DropTarget): a .torrent opens the
+        torrent window, a .txt / .url gives its links, a link (or several) the usual windows."""
+        from .torrent import looks_like_torrent
+        links = []
+        for path in files or []:
+            low = path.lower()
+            try:
+                if low.endswith(".torrent"):
+                    TorrentDialog(self, path)
+                    continue
+                if low.endswith((".txt", ".url")) and os.path.getsize(path) <= 5_000_000:
+                    with open(path, encoding="utf-8", errors="replace") as f:
+                        body = f.read()
+                    if low.endswith(".url"):  # an internet shortcut: [InternetShortcut] URL=...
+                        body = "\n".join(line[4:] for line in body.splitlines() if line.upper().startswith("URL="))
+                    links.append(body)
+            except OSError:
+                pass
+        if text:
+            links.append(text)
+        import re
+        from .batch import links_in
+        joined = "\n".join(links)
+        found = links_in(joined)[0] + re.findall(r"magnet:\?[^\s<>\"']+", joined)
+        if not found:
+            if files and not links:
+                return  # (only .torrent files: already opened)
+            self.status_var.set("O que foi largado não tem links para baixar.")
+            return
+        self.deiconify()
+        self.lift()
+        if len(found) == 1:
+            if looks_like_torrent(found[0]):
+                TorrentDialog(self, found[0])
+            else:
+                self.open_add_dialog(found[0])
+        else:
+            BatchDialog(self, "\n".join(found))
 
     def _open_torrent(self) -> None:
         path = filedialog.askopenfilename(parent=self, title="Abrir ficheiro .torrent",
@@ -3471,6 +3593,136 @@ class App(tk.Tk):
         for t in self._selected():
             self.manager.pause(t)
 
+    def _toggle_pause(self) -> None:
+        """Space: pause the chosen downloads that are moving; otherwise resume them."""
+        tasks = [t for t in self._selected() if t.status != Status.COMPLETED]
+        moving = [t for t in tasks if t.is_running() or t.status == Status.QUEUED]
+        if moving:
+            for t in moving:
+                self.manager.pause(t)
+        else:
+            for t in tasks:
+                self.manager.resume(t)
+        self._refresh(schedule=False)
+
+    # -- search in the list
+    def _open_search(self) -> None:
+        if not self.search_bar.winfo_ismapped():
+            self.search_bar.pack(side="top", fill="x", before=self.table_frame)
+        self.search_entry.focus_set()
+        self.search_entry.select_range(0, "end")
+
+    def _close_search(self) -> None:
+        self.search_entry.delete(0, "end")
+        self.search_bar.pack_forget()
+        self._on_search()
+        self.tree.focus_set()
+
+    def _on_search(self) -> None:
+        text = self.search_entry.get()
+        if text:
+            self.search_hint.place_forget()
+        else:
+            self.search_hint.place(x=9, rely=0.5, anchor="w")
+        query = " ".join(text.lower().split())
+        if query != self._search:
+            self._search = query
+            self._refresh(schedule=False)
+        if query:
+            n = len(self.tree.get_children())
+            self.search_count.configure(text="nenhum" if not n else "1 download" if n == 1 else f"{n} downloads")
+        else:
+            self.search_count.configure(text="")
+
+    def _search_to_list(self) -> None:
+        """Enter / ↓ in the search: go to the list, on the first download found."""
+        kids = self.tree.get_children()
+        if kids:
+            if not set(self.tree.selection()) & set(kids):
+                self.tree.selection_set(kids[0])
+            self.tree.focus(self.tree.selection()[0])
+            self.tree.focus_set()
+
+    # -- rename
+    def _rename_file(self) -> None:
+        """F2: a new name for the file (a finished one is renamed on the disk)."""
+        from .engine import DownloadTask, sanitize_filename
+        tasks = self._selected()
+        if len(tasks) != 1:
+            return
+        t = tasks[0]
+        done = t.status == Status.COMPLETED
+        if done and not (t.path and os.path.isfile(t.path)):
+            messagebox.showinfo("Renomear", "O ficheiro já não está na pasta.", parent=self)
+            return
+        if not done and type(t) is not DownloadTask:
+            messagebox.showinfo("Renomear", "Este tipo de download só se renomeia depois de terminar.", parent=self)
+            return
+        if t.is_running():
+            messagebox.showinfo("Renomear", "Pause o download primeiro (Espaço) e renomeie depois.", parent=self)
+            return
+        old = t.filename or os.path.basename(t.path or "") or ""
+        name = simpledialog.askstring("Renomear", "Novo nome do ficheiro:", initialvalue=old, parent=self)
+        if not name or name.strip() == old:
+            return
+        name = sanitize_filename(name.strip())
+        if t.path:
+            new = os.path.join(os.path.dirname(t.path), name)
+            if os.path.normcase(new) != os.path.normcase(t.path) and (
+                    os.path.exists(new) or os.path.exists(new + ".part")):
+                messagebox.showwarning("Renomear", f"Já existe um ficheiro chamado {name} nessa pasta.", parent=self)
+                return
+            pairs = [(t.path, new)] if done else [
+                (t.path + ext, new + ext) for ext in (".part", ".part.json") if os.path.exists(t.path + ext)]
+            try:
+                for a, b in pairs:
+                    os.replace(a, b)
+            except OSError as exc:
+                messagebox.showerror("Renomear", f"Não consegui renomear: {exc}", parent=self)
+                return
+            t.path = new
+        t.filename = name
+        self.manager.save()
+        self._refresh(schedule=False)
+        self.details.show(self._shown_task())
+
+    # -- export / import links
+    def _export_links(self) -> None:
+        tasks = self._selected() or list(self.manager.tasks)
+        urls = [t.url for t in tasks if isinstance(t.url, str) and "://" in t.url]
+        if not urls:
+            messagebox.showinfo("Exportar links", "Não há links para exportar.", parent=self)
+            return
+        path = filedialog.asksaveasfilename(parent=self, title="Exportar links", defaultextension=".txt",
+                                            initialfile="links.txt", filetypes=[("Texto", "*.txt")])
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write("\n".join(urls) + "\n")
+        except OSError as exc:
+            messagebox.showerror("Exportar links", f"Não consegui gravar: {exc}", parent=self)
+            return
+        self.status_var.set(f"{len(urls)} links exportados para {os.path.basename(path)}")
+
+    def _import_links(self) -> None:
+        path = filedialog.askopenfilename(parent=self, title="Importar links",
+                                          filetypes=[("Texto", "*.txt"), ("Todos", "*.*")])
+        if not path:
+            return
+        try:
+            if os.path.getsize(path) > 5_000_000:
+                raise OSError("o ficheiro é grande demais (mais de 5 MB)")
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError as exc:
+            messagebox.showerror("Importar links", f"Não consegui ler: {exc}", parent=self)
+            return
+        if "://" not in text:
+            messagebox.showinfo("Importar links", "Esse ficheiro não tem links.", parent=self)
+            return
+        BatchDialog(self, text)  # (the user sees them and chooses the folder before adding)
+
     def _start_now(self) -> None:
         """A download waiting in the queue: start it now, over the limit of simultaneous ones."""
         for t in self._selected():
@@ -3480,6 +3732,7 @@ class App(tk.Tk):
 
     def _pause_all(self) -> None:
         for t in self.manager.tasks:
+            t.resume_when_stopped = False
             t.pause()
 
     def _clear_finished(self) -> None:
@@ -4023,7 +4276,48 @@ class App(tk.Tk):
     # ---------------------------------------------------------------- refresh
     def _on_focus(self, event) -> None:
         if event.widget is self:
+            self._taskbar_error = False
             self._check_clipboard()
+
+    def _sample_speeds(self) -> None:
+        """One speed sample a second per running download (for the graph in the details)."""
+        now = time.monotonic()
+        if now - getattr(self, "_sampled_at", 0.0) < 1.0:
+            return
+        self._sampled_at = now
+        hist = self._speed_hist
+        running = set()
+        for t in self.manager.tasks:
+            if t.is_running() and t.status == Status.DOWNLOADING:
+                running.add(t.id)
+                hist.setdefault(t.id, deque(maxlen=SPEED_POINTS)).append(float(t.speed or 0))
+        for tid in [k for k in hist if k not in running]:
+            del hist[tid]  # (stopped: the next run starts a new graph)
+
+    def _show_taskbar(self, active: int, done: int, total: int, unknown: bool) -> None:
+        """Progress of the running downloads on the app's taskbar button (Windows)."""
+        from . import system
+        bar = getattr(self, "_taskbar", None)
+        if bar is None:
+            if os.name != "nt" or not self.winfo_ismapped():
+                return
+            try:
+                hwnd = int(self.wm_frame(), 16)
+            except (tk.TclError, ValueError):
+                return
+            bar = self._taskbar = system.TaskbarProgress(hwnd)
+        if getattr(self, "_drop", None) is None:  # links / files dragged onto the window
+            self._drop = system.DropTarget(bar.hwnd, lambda text, files: self.after(
+                1, lambda: self.dropped(text, files)))
+        error = getattr(self, "_taskbar_error", False)
+        if active and total and not unknown:
+            bar.show(system.TBPF_ERROR if error else system.TBPF_NORMAL, done, total)
+        elif active:
+            bar.show(system.TBPF_INDETERMINATE)
+        elif error:
+            bar.show(system.TBPF_ERROR, 1, 1)
+        else:
+            bar.show(system.TBPF_NOPROGRESS)
 
     def _check_clipboard(self) -> None:
         if not self.clip_var.get():
@@ -4070,6 +4364,10 @@ class App(tk.Tk):
         return cat
 
     def _visible(self, t) -> bool:
+        if self._search:
+            text = f"{t.filename or ''} {t.url}".lower()
+            if not all(word in text for word in self._search.split()):
+                return False
         f = self._filter
         if f == "unfinished":
             return t.status != Status.COMPLETED
@@ -4082,14 +4380,17 @@ class App(tk.Tk):
     def _fingerprint(self, t) -> tuple:
         """Everything _row shows, unformatted: a row whose fingerprint did not change is skipped."""
         running = t.is_running()
-        return (t.status, t.error, t.filename, t.url, t.size, t.progress, getattr(t, "check", ""),
+        return (t.status, t.error, t.id in getattr(self.manager, "_net_waiting", ()), t.filename, t.url, t.size, t.progress,
+                getattr(t, "check", ""),
                 t.speed_limit, getattr(t, "connection_note", ""), running,
                 (t.speed, t.eta, t.active_connections) if running else t.active_connections,
                 t.added_at, self.manager.queue_of(t))
 
     def _row(self, t) -> tuple:
         status = t.status
-        if status == Status.ERROR and t.error:
+        if status == Status.ERROR and t.id in getattr(self.manager, "_net_waiting", ()):
+            status = "Sem ligação: retoma sozinho quando a internet voltar"
+        elif status == Status.ERROR and t.error:
             status = f"Erro: {t.error}"
         elif status == Status.PAUSED and t.error:
             status = f"Pausado: {t.error}"  # e.g. the disk is full: says what to do
@@ -4187,18 +4488,29 @@ class App(tk.Tk):
             shown[t.id] = (values, tags, idx, fp)
         self._shown_order = visible_ids
         finished = 0
+        done_bytes = total_bytes = 0
+        unknown = False
         for t in self.manager.tasks:
             status = t.status
             finished += status == Status.COMPLETED
             if t.is_running():
                 total_speed += t.speed
                 active += 1
+                if t.size:
+                    total_bytes += t.size
+                    done_bytes += min(t.size, int(t.progress * t.size))
+                else:
+                    unknown = True
             prev = self._statuses.get(t.id)
             if prev != status:
                 if status == Status.COMPLETED and prev is not None:
                     self.status_var.set(f"✔ Concluído: {t.filename}")
                     self.bell()
+                if status == Status.ERROR and prev is not None:
+                    self._taskbar_error = True  # (red on the taskbar until the window is looked at)
                 self._statuses[t.id] = status
+        self._show_taskbar(active, done_bytes, total_bytes, unknown)
+        self._sample_speeds()
 
         counts = {"all": len(self.manager.tasks), "unfinished": len(self.manager.tasks) - finished,
                   "finished": finished}

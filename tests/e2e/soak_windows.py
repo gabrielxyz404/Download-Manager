@@ -90,12 +90,12 @@ def main() -> int:
                  for i in range(12)]
         # pause and resume some of them in the middle
         time.sleep(1.5)
-        for t in rng.sample(tasks, 4):
-            t.pause()
+        paused = rng.sample(tasks, 4)
+        for t in paused:
+            mgr.pause(t)
         time.sleep(0.5)
-        for t in tasks:
-            if t.status == Status.PAUSED:
-                mgr.resume(t)
+        for t in paused:  # (also one still stopping: the resume waits for it, as for a user)
+            mgr.resume(t)
         limit = time.monotonic() + 180
         while time.monotonic() < limit and not all(t.status in (Status.COMPLETED, Status.ERROR) for t in tasks):
             mgr.tick()

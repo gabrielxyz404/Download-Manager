@@ -1076,7 +1076,7 @@ class StallTests(unittest.TestCase):
         port = probe.getsockname()[1]
         probe.close()
         tmp = tempfile.TemporaryDirectory()
-        real_nap, real_wait = DownloadTask._nap, None
+        real_nap = DownloadTask._nap
         try:
             with mock.patch.object(engine, "MAX_RETRIES", 1), \
                     mock.patch.object(DownloadTask, "_nap", lambda self, s: real_nap(self, min(s, 0.3))):
@@ -1916,7 +1916,7 @@ class FormDownloadTests(unittest.TestCase):
         self.assertEqual(FormServer.gets, [])
 
     def test_form_that_leads_to_an_address_uses_many_connections(self):
-        task = self.run_form("/redirect")
+        self.run_form("/redirect")
         self.assertEqual(len(FormServer.posts), 1)  # the form only once...
         self.assertGreater(len(FormServer.gets), 1)  # ...then the address, in pieces
         self.assertTrue(all(r for _p, r in FormServer.gets))

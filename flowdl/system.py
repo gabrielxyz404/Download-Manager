@@ -130,3 +130,227 @@ def free_space(folder: str) -> int | None:
         return shutil.disk_usage(folder).free
     except OSError:
         return None
+
+
+# Taskbar button progress (Windows 7+): ITaskbarList3, through ctypes (no extra package).
+TBPF_NOPROGRESS, TBPF_INDETERMINATE, TBPF_NORMAL, TBPF_ERROR, TBPF_PAUSED = 0, 1, 2, 4, 8
+
+
+class TaskbarProgress:
+    """The green (or red) bar under the app's button on the Windows taskbar, as Explorer shows
+    while copying. Does nothing elsewhere, or if Windows refuses: it is only a nicety."""
+
+    def __init__(self, hwnd: int) -> None:
+        self.hwnd = hwnd
+        self._ptr = None
+        self._last = None
+        if os.name != "nt" or not hwnd:
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class GUID(ctypes.Structure):
+                _fields_ = [("a", ctypes.c_uint32), ("b", ctypes.c_uint16), ("c", ctypes.c_uint16),
+                            ("d", ctypes.c_ubyte * 8)]
+
+            def guid(text: str) -> GUID:
+                g = GUID()
+                ctypes.oledll.ole32.CLSIDFromString(ctypes.c_wchar_p(text), ctypes.byref(g))
+                return g
+
+            ole32 = ctypes.oledll.ole32
+            try:
+                ole32.CoInitialize(None)  # (Tk's thread: usually already done - that is fine)
+            except OSError:
+                pass
+            ptr = ctypes.c_void_p()
+            ole32.CoCreateInstance(ctypes.byref(guid("{56FDF344-FD6D-11d0-958A-006097C9A090}")), None, 1,
+                                   ctypes.byref(guid("{EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF}")),
+                                   ctypes.byref(ptr))
+            vtbl = ctypes.cast(ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+                               ctypes.POINTER(ctypes.c_void_p))
+            proto = ctypes.WINFUNCTYPE
+            self._init = proto(ctypes.HRESULT, ctypes.c_void_p)(vtbl[3])
+            self._value = proto(ctypes.HRESULT, ctypes.c_void_p, wintypes.HWND, ctypes.c_ulonglong,
+                                ctypes.c_ulonglong)(vtbl[9])
+            self._state = proto(ctypes.HRESULT, ctypes.c_void_p, wintypes.HWND, ctypes.c_int)(vtbl[10])
+            self._release = proto(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])
+            self._init(ptr)
+            self._ptr = ptr
+        except (OSError, AttributeError, ValueError):
+            self._ptr = None
+
+    def show(self, state: int, done: int = 0, total: int = 0) -> None:
+        """``state``: TBPF_*; with a total, the bar is ``done`` of ``total``."""
+        key = (state, round(1000 * done / total) if total else 0)
+        if self._ptr is None or key == self._last:
+            return  # (only a change goes to Windows: this runs at every redraw)
+        self._last = key
+        try:
+            self._state(self._ptr, self.hwnd, state)
+            if total and state in (TBPF_NORMAL, TBPF_ERROR, TBPF_PAUSED):
+                self._value(self._ptr, self.hwnd, key[1], 1000)
+        except OSError:
+            self._ptr = None
+
+    def close(self) -> None:
+        if self._ptr is not None:
+            try:
+                self._state(self._ptr, self.hwnd, TBPF_NOPROGRESS)
+                self._release(self._ptr)
+            except OSError:
+                pass
+            self._ptr = None
+
+
+class DropTarget:
+    """Links and files dragged onto the window (Windows: OLE's IDropTarget, through ctypes).
+    ``on_drop(text, files)`` is called on the window's thread once something is dropped.
+    Does nothing elsewhere, or if Windows refuses: dragging is only a convenience."""
+
+    CF_UNICODETEXT, CF_HDROP = 13, 15
+
+    def __init__(self, hwnd: int, on_drop) -> None:
+        self.hwnd, self.on_drop = hwnd, on_drop
+        self.ok = False
+        self._accept = False
+        if os.name != "nt" or not hwnd:
+            return
+        try:
+            self._build()
+            ctypes = self._ct
+            ole32 = ctypes.oledll.ole32
+            try:
+                ole32.OleInitialize(None)  # (Tk's thread; already done is fine)
+            except OSError:
+                pass
+            ole32.RegisterDragDrop(ctypes.c_void_p(hwnd), ctypes.byref(self._obj))
+            self.ok = True
+        except (OSError, AttributeError, ValueError):
+            self.ok = False
+
+    def _build(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+        self._ct, self._wt = ctypes, wintypes
+        long_, ulong = ctypes.c_long, ctypes.c_ulong
+        dword_p = ctypes.POINTER(wintypes.DWORD)
+        proto = ctypes.WINFUNCTYPE
+        # (POINTL is passed by value: 8 bytes, as one 64-bit number)
+        types = [proto(long_, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)),  # QueryInterface
+                 proto(ulong, ctypes.c_void_p), proto(ulong, ctypes.c_void_p),                         # AddRef, Release
+                 proto(long_, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.c_int64, dword_p),  # DragEnter
+                 proto(long_, ctypes.c_void_p, wintypes.DWORD, ctypes.c_int64, dword_p),               # DragOver
+                 proto(long_, ctypes.c_void_p),                                                        # DragLeave
+                 proto(long_, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.c_int64, dword_p)]  # Drop
+
+        class VTable(ctypes.Structure):
+            _fields_ = [(f"f{i}", t) for i, t in enumerate(types)]
+
+        class Obj(ctypes.Structure):
+            _fields_ = [("vtbl", ctypes.POINTER(VTable))]
+
+        unknown = bytes.fromhex("00000000000000000000c00000000046")  # IID_IUnknown (as in memory)
+        target = bytes.fromhex("22010000000000000000c00000000046")   # IID_IDropTarget
+
+        def query(this, riid, ppv):
+            iid = ctypes.string_at(riid, 16)
+            if iid in (unknown, target):
+                ppv[0] = this
+                return 0
+            ppv[0] = None
+            return -2147467262  # E_NOINTERFACE
+
+        def enter(this, data, keys, point, effect):
+            self._accept = bool(data) and self._has_any(data)
+            effect[0] = 1 if self._accept else 0  # DROPEFFECT_COPY / NONE
+            return 0
+
+        def over(this, keys, point, effect):
+            effect[0] = 1 if self._accept else 0
+            return 0
+
+        def leave(this):
+            self._accept = False
+            return 0
+
+        def drop(this, data, keys, point, effect):
+            effect[0] = 0
+            try:
+                text, files = self.read(data)
+                if text or files:
+                    effect[0] = 1
+                    self.on_drop(text, files)
+            except Exception:  # noqa: BLE001 - never let an error cross back into Windows
+                pass
+            return 0
+
+        self._funcs = [types[0](query), types[1](lambda this: 1), types[2](lambda this: 1),
+                       types[3](enter), types[4](over), types[5](leave), types[6](drop)]
+        self._vtbl = VTable(*self._funcs)
+        self._obj = Obj(ctypes.pointer(self._vtbl))
+
+    # -- reading what was dropped (an IDataObject)
+    def _format(self, cf: int):
+        ctypes, wt = self._ct, self._wt
+
+        class FORMATETC(ctypes.Structure):
+            _fields_ = [("cfFormat", wt.WORD), ("ptd", ctypes.c_void_p), ("dwAspect", wt.DWORD),
+                        ("lindex", wt.LONG), ("tymed", wt.DWORD)]
+        return FORMATETC(cf, None, 1, -1, 1)  # DVASPECT_CONTENT, TYMED_HGLOBAL
+
+    def _method(self, data, index: int, proto):
+        ctypes = self._ct
+        vtbl = ctypes.cast(ctypes.cast(data, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+        return proto(vtbl[index])
+
+    def _has_any(self, data) -> bool:
+        ctypes = self._ct
+        query = self._method(data, 5, ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p))
+        return any(query(data, ctypes.byref(self._format(cf))) == 0 for cf in (self.CF_HDROP, self.CF_UNICODETEXT))
+
+    def read(self, data) -> tuple[str, list[str]]:
+        """(text, files) held by the dropped data object."""
+        ctypes, wt = self._ct, self._wt
+
+        class STGMEDIUM(ctypes.Structure):
+            _fields_ = [("tymed", wt.DWORD), ("hGlobal", ctypes.c_void_p), ("pUnkForRelease", ctypes.c_void_p)]
+
+        get = self._method(data, 3, ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p,
+                                                       ctypes.c_void_p))
+        k32, shell32 = ctypes.windll.kernel32, ctypes.windll.shell32
+        k32.GlobalLock.restype, k32.GlobalLock.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
+        k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        shell32.DragQueryFileW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_uint]
+        release = ctypes.windll.ole32.ReleaseStgMedium
+        text, files = "", []
+        for cf in (self.CF_HDROP, self.CF_UNICODETEXT):
+            medium = STGMEDIUM()
+            if get(data, ctypes.byref(self._format(cf)), ctypes.byref(medium)) != 0 or not medium.hGlobal:
+                continue
+            try:
+                if cf == self.CF_HDROP:
+                    n = shell32.DragQueryFileW(medium.hGlobal, 0xFFFFFFFF, None, 0)
+                    for i in range(min(n, 500)):
+                        buf = ctypes.create_unicode_buffer(32768)
+                        if shell32.DragQueryFileW(medium.hGlobal, i, buf, 32768):
+                            files.append(buf.value)
+                else:
+                    p = k32.GlobalLock(medium.hGlobal)
+                    if p:
+                        try:
+                            text = ctypes.wstring_at(p)[:5_000_000]
+                        finally:
+                            k32.GlobalUnlock(medium.hGlobal)
+            finally:
+                release(ctypes.byref(medium))
+        return text, files
+
+    def close(self) -> None:
+        if self.ok:
+            try:
+                self._ct.oledll.ole32.RevokeDragDrop(self._ct.c_void_p(self.hwnd))
+            except OSError:
+                pass
+            self.ok = False

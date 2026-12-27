@@ -87,6 +87,7 @@ class Settings:
         # written to disk, and no second "Save as" when the browser asks where to save).
         self.browser_list = True
         self.auto_resume = True
+        self.retry_when_online = True  # a download that failed for lack of internet restarts when it is back
         self.run_in_background = True
         self.background_hint_shown = False
         self.scheduler: dict = {}  # (the main queue's schedule)

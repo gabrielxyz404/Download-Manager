@@ -85,6 +85,17 @@ class TorrentTests(unittest.TestCase):
     def setUp(self):
         self.dl = tempfile.mkdtemp(dir=self.home)
         self.seed_handle.set_upload_limit(-1)
+        self._made = []
+
+    def tearDown(self):
+        # Every test uses the same torrent: one left in the shared session (still closing, or
+        # a test that failed) made the next test see "já está a ser baixado noutra linha".
+        for t in self._made:
+            t.pause()
+            t.wait(20)
+        s = torrent._session
+        if s is not None:
+            wait(lambda: not s.tasks, 15)
 
     def same(self, rel: str) -> bool:
         path = os.path.join(self.dl, *rel.split("/"))
@@ -97,6 +108,7 @@ class TorrentTests(unittest.TestCase):
         t = torrent.TorrentTask(self.dl, info["params"], wanted, info["name"], info["magnet"],
                                 size=info["size"])
         t.state_dir = os.path.join(self.home, "estado")
+        self._made.append(t)
         return t
 
     # -- reading

@@ -122,6 +122,28 @@ def is_cert_error(exc: BaseException) -> bool:
     return False
 
 
+# Socket errors that mean "no way to the server right now" (Windows and POSIX numbers).
+_NET_ERRNOS = {10050, 10051, 10052, 10053, 10054, 10060, 10061, 10064, 10065, 11001, 11002, 11004,
+               50, 51, 52, 53, 54, 60, 61, 64, 65, 100, 101, 103, 104, 110, 111, 112, 113}
+
+
+def is_network_failure(exc: BaseException | None) -> bool:
+    """The failure was the network (no internet, the line dropped, the name could not be looked
+    up), not the server's answer, the disk or the certificate: worth trying again later."""
+    import socket
+    seen = 0
+    while exc is not None and seen < 10:
+        if isinstance(exc, net.HTTPError) or isinstance(exc, ssl.SSLCertVerificationError):
+            return False
+        if isinstance(exc, (ConnectionError, TimeoutError, socket.gaierror, socket.timeout,
+                            http.client.RemoteDisconnected, http.client.IncompleteRead)):
+            return True
+        if isinstance(exc, OSError) and getattr(exc, "errno", None) in _NET_ERRNOS:
+            return True
+        exc, seen = exc.__cause__ or exc.__context__, seen + 1
+    return False
+
+
 class _Finished(Exception):
     """A late connection found the download already finished: it just leaves."""
 
@@ -607,6 +629,8 @@ class DownloadTask:
         self._naps.clear()
         self.error = None
         self._worker_error = None
+        self._worker_network = False
+        self.network_failed = False
         self._disk_problem = None
         self.status = Status.CONNECTING
         self._thread = threading.Thread(target=self._run, name=f"dl-{self.id}", daemon=True)
@@ -843,6 +867,9 @@ class DownloadTask:
                 self.status = Status.PAUSED  # paused while it was waiting to try again
             else:
                 self.error = str(exc) or exc.__class__.__name__
+                self.network_failed = is_network_failure(exc) or (
+                    bool(self._worker_error) and getattr(self, "_worker_network", False)
+                    and str(exc) == self._worker_error)
                 self.status = Status.ERROR
         finally:
             self._event(f"fim: {self.status}" + (f" ({self.error})" if self.error else ""))
@@ -2213,6 +2240,7 @@ class DownloadTask:
         except Exception as exc:  # noqa: BLE001
             if not self._stop.is_set():  # an error caused by pausing (connection cut) is no error
                 self._worker_error = str(exc) or exc.__class__.__name__
+                self._worker_network = is_network_failure(exc)
         finally:
             conn.close()
             if seg is not None:

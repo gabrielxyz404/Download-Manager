@@ -404,7 +404,7 @@ class NoConsoleTests(unittest.TestCase):
         with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None), \
                 mock.patch.object(service_mod.os, "execv") as execv, \
                 mock.patch.object(service_mod.subprocess, "Popen") as popen, \
-                mock.patch.object(service_mod.os, "_exit") as _exit, \
+                mock.patch.object(service_mod.os, "_exit"), \
                 mock.patch.object(svc, "can_slim_down", return_value=True):
             svc.restart_slim()
         self.assertTrue(execv.called or popen.called)
