@@ -176,10 +176,12 @@ class TorrentTests(unittest.TestCase):
         self.assertEqual(t.status, Status.PAUSED)
         done = t.downloaded
         self.assertTrue(os.path.isfile(os.path.join(t.state_dir, f"{t.id}.resume")))
-        self.seed_handle.set_upload_limit(-1)
         t.start()
         self.assertTrue(wait(lambda: t.status == Status.DOWNLOADING or t.status == Status.COMPLETED, 30))
-        self.assertGreaterEqual(t.downloaded, done * 0.9)  # (not from zero: checked, then carried on)
+        # Not from zero: checked, then carried on. (A few status rounds to count what was kept;
+        # from zero at 400 KB/s it would need over 2 s to get back here.)
+        self.assertTrue(wait(lambda: t.downloaded >= done * 0.9, 1.5), (t.downloaded, done))
+        self.seed_handle.set_upload_limit(-1)
         self.assertTrue(wait(lambda: t.status == Status.COMPLETED, 60), (t.status, t.error))
         self.assertTrue(self.same("Album/a.bin"))
 
