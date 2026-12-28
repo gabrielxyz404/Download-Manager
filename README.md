@@ -2,6 +2,8 @@
 
 <h1 align="center">Flow Downloads</h1>
 
+<p align="center"><b>Português</b> · <a href="README.en.md">English</a></p>
+
 <p align="center">Gerenciador de downloads gratuito, rápido e leve para Windows.<br>
 Várias ligações por ficheiro, retoma, vídeos, torrents e integração com o Brave, Chrome e Edge.</p>
 

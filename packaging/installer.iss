@@ -25,7 +25,7 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 LicenseFile=..\LICENSE.txt
-AppCopyright=Copyright (c) 2026 gabrielxyz404
+AppCopyright=Copyright (c) 2026 Zivo Labs
 CloseApplications=force
 
 [Languages]

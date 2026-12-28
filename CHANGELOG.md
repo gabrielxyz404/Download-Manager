@@ -5,6 +5,8 @@
 - As versões novas só são publicadas quando o autor decide (antes, cada alteração testada era publicada logo para todos).
 - README para quem chega pela primeira vez: link direto para o instalador, uma imagem da app, como passar o aviso do Windows (SmartScreen) e onde está a pasta da extensão.
 - Painel de detalhes: "1 ativa" em vez de "1 ativas".
+- O projeto mudou para **github.com/zivolabs/Flow-Downloads**: as atualizações, o formulário de problemas e a licença usam o endereço novo. O titular dos direitos passa a ser Zivo Labs.
+- Página do projeto também em inglês (`README.en.md`).
 
 ## 0.9.36
 

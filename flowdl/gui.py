@@ -2961,7 +2961,7 @@ class App(tk.Tk):
         helpm.add_command(label="Sobre o Flow Downloads", command=lambda: messagebox.showinfo(
             "Sobre", f"Flow Downloads {_version()} — gerenciador de downloads gratuito\n"
                      "Downloads com várias ligações, retomada, agendador e integração com o navegador.\n\n"
-                     "© 2026 gabrielxyz404. Freeware: grátis para usar; todos os direitos reservados "
+                     "© 2026 Zivo Labs. Freeware: grátis para usar; todos os direitos reservados "
                      "(Ajuda → Licença)."
                      + ("\n\nGostas da app? Podes apoiar em Ajuda → Apoiar." if DONATE_URL else ""),
             parent=self))
@@ -2985,7 +2985,7 @@ class App(tk.Tk):
         try:
             text = (install_dir() / "LICENSE.txt").read_text(encoding="utf-8-sig")
         except OSError:
-            text = ("Flow Downloads — freeware. © 2026 gabrielxyz404. Todos os direitos reservados.\n"
+            text = ("Flow Downloads — freeware. © 2026 Zivo Labs. Todos os direitos reservados.\n"
                     "Licença completa: https://github.com/zivolabs/Flow-Downloads/blob/HEAD/LICENSE.txt")
         win = tk.Toplevel(self)
         win.title("Licença")

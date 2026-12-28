@@ -1,5 +1,5 @@
 ﻿Flow Downloads — Licença de utilização (freeware)
-Copyright (c) 2026 gabrielxyz404. Todos os direitos reservados.
+Copyright (c) 2026 Zivo Labs. Todos os direitos reservados.
 
 O Flow Downloads é gratuito, mas não é software livre: o código está à vista
 para que qualquer pessoa possa ver o que a aplicação faz, não para ser copiado.
