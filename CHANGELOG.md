@@ -1,5 +1,9 @@
 # Novidades do Flow Downloads
 
+## 0.9.38
+
+- Painel da direita: com o Windows a 125% ou 150% (letras maiores), o terceiro botão ("Excluir") ficava cortado. O painel agora cresce com a escala do ecrã.
+
 ## 0.9.37
 
 - As versões novas só são publicadas quando o autor decide (antes, cada alteração testada era publicada logo para todos).

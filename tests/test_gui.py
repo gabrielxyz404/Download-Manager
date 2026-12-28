@@ -450,6 +450,24 @@ class GuiTests(unittest.TestCase):
         app.dropped("só texto, sem links")
         self.assertIn("não tem links", app.status_var.get())
 
+    def test_details_panel_buttons_fit_at_bigger_scales(self):
+        """Windows at 125%: bigger letters, and the third button (Excluir) was cut off."""
+        app = self.open_app()
+        app.tk.call("tk", "scaling", 1.333 * 1.5)
+        try:
+            panel = self.gui.DetailsPanel(app, app)
+            panel.place(x=0, y=0, relheight=1)
+            t = app.add_download(self.base + "/arquivo.bin", self.tmp, 2, start=False)
+            panel.show(t)
+            pump(app, 0.2)
+            self.assertGreater(panel.WIDTH, self.gui.DetailsPanel.WIDTH)
+            needed = sum(b.winfo_reqwidth() + 8 for b in (panel.primary, panel.second, panel.third)
+                         if b.winfo_manager())
+            self.assertLessEqual(needed, panel.WIDTH + 20)
+            panel.destroy()
+        finally:
+            app.tk.call("tk", "scaling", 1.333)
+
     def test_license_window(self):
         app = self.open_app()
         before = set(app.winfo_children())

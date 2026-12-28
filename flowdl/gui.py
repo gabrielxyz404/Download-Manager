@@ -2160,6 +2160,13 @@ class DetailsPanel(ttk.Frame):
     GRAPH_H = 54
 
     def __init__(self, app: "App", parent):
+        # Wider with the screen's scale (Windows at 125%/150% has bigger letters: with a fixed
+        # width the third button was cut off). 1.333 = Tk's scaling at 100%.
+        try:
+            scale = float(app.tk.call("tk", "scaling")) / 1.333
+        except (tk.TclError, ValueError):
+            scale = 1.0
+        self.WIDTH = int(DetailsPanel.WIDTH * min(2.5, max(1.0, scale)))
         super().__init__(parent, style="Soft.TFrame", padding=(20, 16), width=self.WIDTH + 40)
         self.app = app
         self.task = None
