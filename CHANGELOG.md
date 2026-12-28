@@ -1,5 +1,11 @@
 # Novidades do Flow Downloads
 
+## 0.9.37
+
+- As versões novas só são publicadas quando o autor decide (antes, cada alteração testada era publicada logo para todos).
+- README para quem chega pela primeira vez: link direto para o instalador, uma imagem da app, como passar o aviso do Windows (SmartScreen) e onde está a pasta da extensão.
+- Painel de detalhes: "1 ativa" em vez de "1 ativas".
+
 ## 0.9.36
 
 - **Licença**: o Flow Downloads passa a ter uma licença própria (`LICENSE.txt`). É **freeware**: grátis para usar, em casa ou no trabalho, e pode partilhar-se o instalador oficial; o código está à vista, mas copiá-lo, distribuir versões alteradas ou vender a app precisa de autorização do autor.

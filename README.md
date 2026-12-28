@@ -2,14 +2,27 @@
 
 <h1 align="center">Flow Downloads</h1>
 
-<p align="center">Gerenciador de downloads gratuito, rápido e leve — no estilo do IDM.</p>
+<p align="center">Gerenciador de downloads gratuito, rápido e leve para Windows.<br>
+Várias ligações por ficheiro, retoma, vídeos, torrents e integração com o Brave, Chrome e Edge.</p>
 
-Feito em Python, **sem nenhuma dependência para instalar** — só o Python.
+<p align="center"><a href="https://github.com/gabrielxyz404/Download-Manager/releases/latest/download/FlowDownloads-Setup.exe"><b>⬇ Descarregar o instalador (Windows 10/11)</b></a></p>
 
+<p align="center"><img src="assets/screenshot.png" width="800" alt="A janela do Flow Downloads"></p>
 
-**Baixar:** a versão mais recente está sempre em
-[Releases](https://github.com/gabrielxyz404/Download-Manager/releases/latest) (`FlowDownloads-Setup.exe`,
-com o SHA-256 em `SHA256SUMS.txt`). A app procura versões novas em **⚙ → Procurar atualizações**.
+## Instalar
+
+1. Descarregue o [`FlowDownloads-Setup.exe`](https://github.com/gabrielxyz404/Download-Manager/releases/latest/download/FlowDownloads-Setup.exe)
+   e abra-o. Não precisa de ser administrador.
+2. **Se o Windows mostrar "O Windows protegeu o seu PC"**: clique em **Mais informações → Executar mesmo assim**.
+   O aviso aparece porque o instalador ainda não tem uma assinatura digital paga, não porque tenha algo de mal.
+   Quem quiser confirmar o ficheiro tem o SHA-256 em `SHA256SUMS.txt`, na página de
+   [Releases](https://github.com/gabrielxyz404/Download-Manager/releases/latest).
+3. Instale a [extensão do navegador](#extensão-do-navegador) para os downloads do navegador irem para a app.
+
+A app atualiza-se sozinha: procura versões novas uma vez por dia (ou em **⚙ → Ajuda → Procurar atualizações**)
+e só instala um instalador que confira com o SHA-256 publicado.
+
+Problemas ou ideias: **⚙ → Ajuda → Reportar um problema**, ou [Issues](https://github.com/gabrielxyz404/Download-Manager/issues).
 
 ## Leve em segundo plano
 
@@ -33,7 +46,7 @@ Como consegue isto:
 
 ## Funcionalidades
 
-| Recurso do IDM | Flow Downloads |
+| Recurso | Flow Downloads |
 |---|---|
 | Aceleração de download (várias conexões) | ✅ até 32 conexões por arquivo, com teste de velocidade do servidor |
 | Segmentação dinâmica | ✅ quando uma conexão termina, ela divide ao meio o maior pedaço restante |
@@ -46,7 +59,7 @@ Como consegue isto:
 | Agendador | ✅ iniciar/parar em horários e dias definidos; ao terminar, fechar o app ou desligar o PC |
 | Captura de sites (grabber) | ✅ lista vídeos, músicas, documentos etc. de uma página (e de páginas ligadas a ela) |
 | Categorias | ✅ Compactados, Documentos, Músicas, Programas, Vídeos, Imagens — cada uma com a sua pasta (`Downloads\Vídeos`...) e regras por tipo, endereço ou nome (**⚙ → Configurações → Downloads**) |
-| Tipos apanhados do navegador | ✅ como no IDM: só os tipos escolhidos (ou todos), e sites a ignorar (**⚙ → Configurações → Navegador**) |
+| Tipos apanhados do navegador | ✅ só os tipos escolhidos (ou todos), e sites a ignorar (**⚙ → Configurações → Navegador**) |
 | Download repetido | ✅ ao adicionar um link que já está na lista: abrir / retomar o existente, ou baixar de novo |
 | Claro / escuro | ✅ preto e branco; botão ◐ troca num clique; **Automático** segue o Windows (**⚙ → Configurações → Aparência**) |
 | Interface personalizável | ✅ painel de detalhes com o **mapa das partes**, filtros na barra lateral ou em botões, colunas à escolha (**⚙ → Colunas**) |
@@ -88,19 +101,16 @@ Para isto o Flow Downloads usa duas ferramentas gratuitas:
   *Instalar suporte a vídeos* (ou `pip install yt-dlp`). Os sites mudam com frequência; se um vídeo
   deixar de funcionar, use **⚙ → Configurações → Atualizações → Suporte a vídeos**.
 - **ffmpeg** — junta o vídeo e o áudio. Sem ele, o YouTube só dá até 360p e não há conversão para MP3.
-  No Windows: abra o terminal e rode `winget install ffmpeg`, depois reabra o Flow Downloads.
+  O Flow Downloads também o instala sozinho quando é preciso (ou `winget install ffmpeg`).
 
 > Baixe só vídeos que tem direito a guardar — alguns sites, como o YouTube, não permitem isso nos termos de uso.
 
 ## Como usar
 
-1. Instale o Python 3.10+ em <https://www.python.org/downloads/> (no Windows, marque *"Add Python to PATH"*).
-2. Baixe este projeto (botão **Code → Download ZIP**) e extraia.
-3. Abra o app:
-   - **Windows:** clique duas vezes em `Flow Downloads.pyw`
-   - **Qualquer sistema:** `python -m flowdl`
+Cole um link na barra de URL e clique em **Baixar** — ou deixe a extensão mandar os downloads do navegador.
 
-Cole um link na barra de URL e clique em **Baixar**.
+**A partir do código** (para programadores; o instalador acima não precisa de nada disto): instale o
+Python 3.10+, baixe este projeto e abra `Flow Downloads.pyw` (Windows) ou rode `python -m flowdl`.
 
 ### Linha de comando
 
@@ -121,7 +131,9 @@ Funciona em navegadores baseados em Chromium: **Brave**, Chrome, Edge, Opera, Vi
 **Instalar no Brave**
 1. Abra `brave://extensions` na barra de endereços.
 2. Ative o **Modo de desenvolvedor** (canto superior direito).
-3. Clique em **Carregar sem compactação** (*Load unpacked*) e escolha a pasta `browser-extension` deste projeto.
+3. Clique em **Carregar sem compactação** (*Load unpacked*) e escolha a pasta `browser-extension`: o instalador
+   põe-na em `%LOCALAPPDATA%\Programs\Flow Downloads\browser-extension` (há um atalho no menu Iniciar,
+   "Pasta da extensão do navegador", e **⚙ → Ajuda → Como instalar a extensão** abre-a).
 4. Clique no ícone de peça 🧩 da barra e fixe o Flow Downloads (📌), para o ter sempre à mão.
 
 Nos outros navegadores é igual, mudando o endereço: `chrome://extensions`, `edge://extensions`, `opera://extensions`.

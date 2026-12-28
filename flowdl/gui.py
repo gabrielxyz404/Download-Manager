@@ -2291,7 +2291,7 @@ class DetailsPanel(ttk.Frame):
         got = f"{format_size(t.downloaded)} de {size}" + (f" ({t.progress * 100:.0f}%)" if t.size else "")
         st = t.status
         if t.is_running() and st == Status.DOWNLOADING:
-            conns = f"{t.active_connections} ativas"
+            conns = f"{t.active_connections} ativa" + ("" if t.active_connections == 1 else "s")
             if getattr(t, "server_limit", None):
                 conns += f" · servidor aceita {t.server_limit}"
             elif getattr(t, "connection_note", ""):

@@ -3,6 +3,11 @@ name: Windows (testes + instalador)
 on:
   push:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publicar esta versão para os utilizadores (a app atualiza-se sozinha)"
+        type: boolean
+        default: false
 
 jobs:
   windows:
@@ -99,10 +104,6 @@ jobs:
           name: FlowDownloads-Setup
           path: packaging/Output/FlowDownloads-Setup.exe
 
-  # A new version in the code (flowdl/__init__.py), once every test above passed: publish the
-  # tested installer on the Releases page (tag vX.Y.Z), with its SHA-256 (the app checks it
-  # before installing an update) and the notes of that version. Versions already published
-  # are left alone.
   soak:
     # Long run on Windows (~15 min, in parallel; does not hold up a release): many downloads
     # with pauses, dropped connections and stalls - files left open, threads, memory.
@@ -118,9 +119,14 @@ jobs:
       - name: Teste longo (15 min)
         run: python tests/e2e/soak_windows.py 15
 
+  # Only when the owner asks (Actions → "Windows (testes + instalador)" → Run workflow, with
+  # "Publicar" ticked): every user's app installs a published version, so a push alone never
+  # publishes. Once every test above passed: the tested installer on the Releases page (tag
+  # vX.Y.Z), with its SHA-256 (the app checks it before installing) and that version's notes.
+  # Versions already published are left alone.
   release:
-    if: github.event_name == 'push'
-    needs: windows
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [windows, soak]
     runs-on: ubuntu-latest
     permissions:
       contents: write
