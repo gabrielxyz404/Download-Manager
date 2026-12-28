@@ -450,6 +450,29 @@ class GuiTests(unittest.TestCase):
         app.dropped("só texto, sem links")
         self.assertIn("não tem links", app.status_var.get())
 
+    def test_license_window(self):
+        app = self.open_app()
+        before = set(app.winfo_children())
+        app._show_license()
+        pump(app, 0.2)
+        win = [w for w in app.winfo_children() if w not in before][0]
+        self.assertEqual(win.title(), "Licença")
+        texts = [w for w in win.winfo_children()[0].winfo_children() if w.winfo_class() == "Text"]
+        content = texts[0].get("1.0", "end")
+        self.assertIn("freeware", content)
+        self.assertIn("Todos os direitos reservados", content)
+        self.assertEqual(str(texts[0].cget("state")), "disabled")
+        win.destroy()
+
+    def test_report_problem_opens_the_form_with_the_version(self):
+        app = self.open_app()
+        opened = []
+        with mock.patch("webbrowser.open", opened.append):
+            app._report_problem()
+        self.assertEqual(len(opened), 1)
+        self.assertTrue(opened[0].startswith(self.gui.ISSUES_URL + "/new?template=problema.yml"))
+        self.assertIn("Flow+Downloads+" + self.gui._version(), opened[0])
+
     def test_search_in_the_list(self):
         app = self.open_app()
         for name in ("relatorio-anual.pdf", "foto-praia.jpg", "relatorio-mensal.pdf"):

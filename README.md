@@ -204,6 +204,26 @@ Se o servidor não aceita partes, o download é feito com uma conexão só (e n�
   https para http.
 - **Comando no fim do download**: nomes e links com símbolos (`&`, `%`, `|`, `$( )`) não correm comandos.
 
+## Licença e apoio
+
+O Flow Downloads é **freeware**: grátis para descarregar e usar, em casa ou no trabalho, e podes
+partilhar o instalador oficial. O código está à vista para que se veja o que a app faz, mas **todos os
+direitos estão reservados**: copiar o código, distribuir versões alteradas ou vender a app precisa de
+autorização do autor. Texto completo em [LICENSE.txt](LICENSE.txt) (também em **⚙ → Ajuda → Licença**).
+
+Componentes de outros, com as suas próprias licenças: Python e Tcl/Tk (incluídos), yt-dlp (incluído,
+domínio público), libtorrent (BSD, descarregado só se ativares os torrents) e FFmpeg (LGPL/GPL,
+descarregado só se ativares os vídeos).
+
+**Encontraste um problema ou tens uma ideia?** Em **⚙ → Ajuda → Reportar um problema** abre-se o
+formulário do projeto no GitHub (precisa de uma conta GitHub grátis), já com a versão da app preenchida.
+Também podes ir diretamente a [Issues](https://github.com/gabrielxyz404/Download-Manager/issues). Se o
+problema não for óbvio, junta o relatório de **⚙ → Ajuda → Exportar relatório** (não leva links,
+palavras-passe nem cookies).
+
+Se a app te é útil, podes apoiar o desenvolvimento com um donativo (Ko-fi) — é voluntário e ajuda a
+continuar a melhorá-la.
+
 ## Testes
 
 ```bash

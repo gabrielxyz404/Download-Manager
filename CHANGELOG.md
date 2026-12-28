@@ -1,5 +1,12 @@
 # Novidades do Flow Downloads
 
+## 0.9.36
+
+- **Licença**: o Flow Downloads passa a ter uma licença própria (`LICENSE.txt`). É **freeware**: grátis para usar, em casa ou no trabalho, e pode partilhar-se o instalador oficial; o código está à vista, mas copiá-lo, distribuir versões alteradas ou vender a app precisa de autorização do autor.
+- O instalador mostra a licença antes de instalar, e a app mostra-a em **⚙ → Ajuda → Licença**. O "Sobre" diz o autor.
+- **Reportar um problema** (⚙ → Ajuda): abre o formulário do projeto no GitHub com a versão e o sistema já preenchidos. Formulários próprios para problemas e sugestões.
+- README: secção "Licença e apoio", com os componentes de outros (Python, yt-dlp, libtorrent, FFmpeg) e as suas licenças.
+
 ## 0.9.35
 
 **Novidades**

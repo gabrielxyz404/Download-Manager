@@ -27,6 +27,9 @@ from .video import VideoTask
 
 REFRESH_MS = 500
 SPEED_POINTS = 120  # the speed graph shows the last 2 minutes
+# Donations (Ajuda → Apoiar): the author's Ko-fi page; empty = no button.
+DONATE_URL = ""
+ISSUES_URL = "https://github.com/gabrielxyz404/Download-Manager/issues"
 VIDEO_SITES = ("youtube.com", "youtu.be", "vimeo.com", "tiktok.com", "instagram.com", "facebook.com",
                "fb.watch", "x.com", "twitter.com", "twitch.tv", "dailymotion.com", "reddit.com",
                "soundcloud.com", "bilibili.com", "kwai.com")
@@ -2949,11 +2952,18 @@ class App(tk.Tk):
         helpm = FlowMenu(gear)
         helpm.add_command(label="Procurar atualizações...", command=self._check_updates)
         helpm.add_command(label="Como instalar a extensão do navegador", command=self._extension_help)
+        helpm.add_command(label="Reportar um problema ou sugerir...", command=self._report_problem)
         helpm.add_command(label="Exportar relatório (para pedir ajuda)...", command=self._export_report)
         helpm.add_separator()
+        helpm.add_command(label="Licença", command=self._show_license)
+        if DONATE_URL:
+            helpm.add_command(label="♥ Apoiar o Flow Downloads (Ko-fi)", command=self._donate)
         helpm.add_command(label="Sobre o Flow Downloads", command=lambda: messagebox.showinfo(
             "Sobre", f"Flow Downloads {_version()} — gerenciador de downloads gratuito\n"
-                     "Downloads com várias ligações, retomada, agendador e integração com o navegador.",
+                     "Downloads com várias ligações, retomada, agendador e integração com o navegador.\n\n"
+                     "© 2026 gabrielxyz404. Freeware: grátis para usar; todos os direitos reservados "
+                     "(Ajuda → Licença)."
+                     + ("\n\nGostas da app? Podes apoiar em Ajuda → Apoiar." if DONATE_URL else ""),
             parent=self))
         gear.add_cascade(label="Ajuda", menu=helpm)
         gear.add_separator()
@@ -2969,6 +2979,34 @@ class App(tk.Tk):
         self.bind("<Control-F>", lambda _e: (self._open_search(), "break")[1])
         self.bind("<Control-w>", lambda _e: self.close_window())
         self.bind("<Control-q>", lambda _e: self.quit_all())
+
+    def _show_license(self) -> None:
+        """The license text (LICENSE.txt next to the program), in a small read-only window."""
+        try:
+            text = (install_dir() / "LICENSE.txt").read_text(encoding="utf-8-sig")
+        except OSError:
+            text = ("Flow Downloads — freeware. © 2026 gabrielxyz404. Todos os direitos reservados.\n"
+                    "Licença completa: https://github.com/gabrielxyz404/Download-Manager/blob/HEAD/LICENSE.txt")
+        win = tk.Toplevel(self)
+        win.title("Licença")
+        self.attach_dialog(win)
+        win.geometry("640x520")
+        frm = ttk.Frame(win, padding=14)
+        frm.pack(fill="both", expand=True)
+        box = tk.Text(frm, wrap="word", relief="flat", padx=8, pady=8)
+        scroll = ttk.Scrollbar(frm, orient="vertical", command=box.yview)
+        box.configure(yscrollcommand=scroll.set, background=self.colors["field"], foreground=self.colors["fg"])
+        ttk.Button(frm, text="Fechar", command=win.destroy, style="Accent.TButton").pack(side="bottom", anchor="e",
+                                                                                      pady=(10, 0))
+        scroll.pack(side="right", fill="y")
+        box.pack(side="left", fill="both", expand=True)
+        box.insert("1.0", text)
+        box.configure(state="disabled")
+        win.bind("<Escape>", lambda _e: win.destroy())
+
+    def _donate(self) -> None:
+        import webbrowser
+        webbrowser.open(DONATE_URL)
 
     def _theme_choice(self) -> str:
         name = getattr(self.settings, "theme", None) or ("escuro" if self.settings.dark else "claro")
@@ -3974,6 +4012,19 @@ class App(tk.Tk):
             return
         self.status_var.set(f"Relatório guardado: {path}")
         open_path(os.path.dirname(path))
+
+    def _report_problem(self) -> None:
+        """The project's issue form in the browser, with the version and system already filled in
+        (nothing else: no links, names or settings leave the computer)."""
+        import platform
+        import urllib.parse
+        import webbrowser
+        system = f"{platform.system()} {platform.release()} ({platform.version()})"
+        query = urllib.parse.urlencode({"template": "problema.yml",
+                                        "versao": f"Flow Downloads {_version()} · {system}"})
+        webbrowser.open(f"{ISSUES_URL}/new?{query}")
+        self.status_var.set("Abri o formulário no navegador. Junta o relatório (Ajuda → Exportar relatório) "
+                            "se o problema não for óbvio.")
 
     def _copy_diagnostic(self) -> None:
         """What happened in the download, second by second, to paste in a message (no address

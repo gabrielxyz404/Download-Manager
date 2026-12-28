@@ -1,0 +1,35 @@
+name: Reportar um problema
+description: Algo não funciona como devia no Flow Downloads ou na extensão
+labels: ["problema"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por ajudar a melhorar o Flow Downloads! Não escrevas aqui palavras-passe, cookies nem links privados.
+  - type: textarea
+    id: oque
+    attributes:
+      label: O que aconteceu?
+      description: E o que esperavas que acontecesse.
+    validations:
+      required: true
+  - type: textarea
+    id: passos
+    attributes:
+      label: Como repetir o problema
+      placeholder: "1. Abri o site...\n2. Cliquei em...\n3. Apareceu..."
+  - type: input
+    id: site
+    attributes:
+      label: Site (se for um download que falha)
+      placeholder: "ex.: mediafire.com"
+  - type: textarea
+    id: versao
+    attributes:
+      label: Versão e sistema
+      description: Preenchido sozinho quando vens pelo menu da app (⚙ → Ajuda → Reportar um problema).
+  - type: textarea
+    id: relatorio
+    attributes:
+      label: Relatório (opcional)
+      description: "⚙ → Ajuda → Exportar relatório gera um .txt sem links, palavras-passe nem cookies: arrasta-o para aqui. Para um download, botão direito → Copiar diagnóstico e cola aqui."

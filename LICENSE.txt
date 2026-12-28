@@ -1,0 +1,61 @@
+﻿Flow Downloads — Licença de utilização (freeware)
+Copyright (c) 2026 gabrielxyz404. Todos os direitos reservados.
+
+O Flow Downloads é gratuito, mas não é software livre: o código está à vista
+para que qualquer pessoa possa ver o que a aplicação faz, não para ser copiado.
+
+1. O QUE PODE FAZER
+   a) Descarregar, instalar e usar o Flow Downloads de graça, em casa ou no
+      trabalho, em quantos computadores quiser.
+   b) Partilhar o link oficial
+      (https://github.com/gabrielxyz404/Download-Manager/releases) ou cópias
+      do instalador oficial sem alterações, desde que seja de graça e sem o
+      juntar a outros programas.
+   c) Ler o código-fonte para perceber como funciona ou para verificar a sua
+      segurança.
+
+2. O QUE NÃO PODE FAZER SEM AUTORIZAÇÃO ESCRITA DO AUTOR
+   a) Copiar o código-fonte, no todo ou em parte, para outros programas.
+   b) Alterar a aplicação ou a extensão do navegador e distribuir as versões
+      alteradas.
+   c) Vender, alugar ou cobrar pelo Flow Downloads, ou incluí-lo num produto ou
+      serviço pago.
+   d) Publicar a aplicação ou a extensão com outro nome, ou fazer-se passar
+      pelo autor.
+
+3. CONTRIBUIÇÕES
+   Quem enviar sugestões de código (por exemplo, um "pull request") autoriza o
+   autor a usá-las, alterá-las e distribuí-las com qualquer licença, incluindo
+   uma versão paga ou uma licença de código aberto no futuro.
+
+4. DONATIVOS
+   Os donativos são voluntários e não dão direitos adicionais nem suporte
+   garantido.
+
+5. SEM GARANTIA
+   O Flow Downloads é fornecido "tal como está", sem garantia de qualquer
+   tipo. Na medida em que a lei o permite, o autor não é responsável por danos
+   ou perdas resultantes do seu uso. É da responsabilidade de quem o usa
+   respeitar os direitos de autor e as regras dos sites de onde descarrega.
+
+6. COMPONENTES DE TERCEIROS
+   Estes componentes têm as suas próprias licenças, que esta não altera:
+   - Python (PSF License) e Tcl/Tk (licença BSD) — incluídos na aplicação.
+   - yt-dlp (Unlicense, domínio público) — incluído na aplicação.
+   - Microsoft Visual C++ Runtime — incluído na aplicação, conforme as
+     condições de redistribuição da Microsoft.
+   - libtorrent (licença BSD) — descarregado só se o utilizador ativar os
+     torrents.
+   - FFmpeg (LGPL/GPL) — descarregado só se o utilizador ativar os vídeos;
+     código-fonte em https://ffmpeg.org.
+
+O autor pode mudar esta licença em versões futuras; as versões já publicadas
+continuam com a licença com que foram publicadas.
+
+----------------------------------------------------------------------------
+English summary: Flow Downloads is freeware. You may download, install and use
+it for free, and share the unmodified official installer at no charge. The
+source code is visible but all rights are reserved: copying, modifying,
+redistributing modified versions or selling it requires the author's written
+permission. Provided "as is", without warranty. Third-party components
+(Python, libtorrent, yt-dlp, FFmpeg) keep their own licenses.

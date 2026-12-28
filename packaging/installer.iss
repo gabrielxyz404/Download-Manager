@@ -24,6 +24,8 @@ UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+LicenseFile=..\LICENSE.txt
+AppCopyright=Copyright (c) 2026 gabrielxyz404
 CloseApplications=force
 
 [Languages]
@@ -37,6 +39,7 @@ Name: "autostart"; Description: "Iniciar com o Windows (em segundo plano, quase 
 [Files]
 Source: "..\dist\{#AppName}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\browser-extension\*"; DestDir: "{app}\browser-extension"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 ; Files of the previous version's program (an update must not leave old ones behind).
