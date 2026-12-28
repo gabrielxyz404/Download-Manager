@@ -8,7 +8,7 @@ para que qualquer pessoa possa ver o que a aplicação faz, não para ser copiad
    a) Descarregar, instalar e usar o Flow Downloads de graça, em casa ou no
       trabalho, em quantos computadores quiser.
    b) Partilhar o link oficial
-      (https://github.com/gabrielxyz404/Download-Manager/releases) ou cópias
+      (https://github.com/zivolabs/Flow-Downloads/releases) ou cópias
       do instalador oficial sem alterações, desde que seja de graça e sem o
       juntar a outros programas.
    c) Ler o código-fonte para perceber como funciona ou para verificar a sua

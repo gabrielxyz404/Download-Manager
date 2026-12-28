@@ -29,7 +29,7 @@ REFRESH_MS = 500
 SPEED_POINTS = 120  # the speed graph shows the last 2 minutes
 # Donations (Ajuda → Apoiar): the author's Ko-fi page; empty = no button.
 DONATE_URL = ""
-ISSUES_URL = "https://github.com/gabrielxyz404/Download-Manager/issues"
+ISSUES_URL = "https://github.com/zivolabs/Flow-Downloads/issues"
 VIDEO_SITES = ("youtube.com", "youtu.be", "vimeo.com", "tiktok.com", "instagram.com", "facebook.com",
                "fb.watch", "x.com", "twitter.com", "twitch.tv", "dailymotion.com", "reddit.com",
                "soundcloud.com", "bilibili.com", "kwai.com")
@@ -2986,7 +2986,7 @@ class App(tk.Tk):
             text = (install_dir() / "LICENSE.txt").read_text(encoding="utf-8-sig")
         except OSError:
             text = ("Flow Downloads — freeware. © 2026 gabrielxyz404. Todos os direitos reservados.\n"
-                    "Licença completa: https://github.com/gabrielxyz404/Download-Manager/blob/HEAD/LICENSE.txt")
+                    "Licença completa: https://github.com/zivolabs/Flow-Downloads/blob/HEAD/LICENSE.txt")
         win = tk.Toplevel(self)
         win.title("Licença")
         self.attach_dialog(win)

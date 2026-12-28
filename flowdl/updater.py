@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-REPO = "gabrielxyz404/Download-Manager"
+REPO = "zivolabs/Flow-Downloads"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases/latest"
 INSTALLER = "FlowDownloads-Setup.exe"

@@ -5,24 +5,24 @@
 <p align="center">Gerenciador de downloads gratuito, rápido e leve para Windows.<br>
 Várias ligações por ficheiro, retoma, vídeos, torrents e integração com o Brave, Chrome e Edge.</p>
 
-<p align="center"><a href="https://github.com/gabrielxyz404/Download-Manager/releases/latest/download/FlowDownloads-Setup.exe"><b>⬇ Descarregar o instalador (Windows 10/11)</b></a></p>
+<p align="center"><a href="https://github.com/zivolabs/Flow-Downloads/releases/latest/download/FlowDownloads-Setup.exe"><b>⬇ Descarregar o instalador (Windows 10/11)</b></a></p>
 
 <p align="center"><img src="assets/screenshot.png" width="800" alt="A janela do Flow Downloads"></p>
 
 ## Instalar
 
-1. Descarregue o [`FlowDownloads-Setup.exe`](https://github.com/gabrielxyz404/Download-Manager/releases/latest/download/FlowDownloads-Setup.exe)
+1. Descarregue o [`FlowDownloads-Setup.exe`](https://github.com/zivolabs/Flow-Downloads/releases/latest/download/FlowDownloads-Setup.exe)
    e abra-o. Não precisa de ser administrador.
 2. **Se o Windows mostrar "O Windows protegeu o seu PC"**: clique em **Mais informações → Executar mesmo assim**.
    O aviso aparece porque o instalador ainda não tem uma assinatura digital paga, não porque tenha algo de mal.
    Quem quiser confirmar o ficheiro tem o SHA-256 em `SHA256SUMS.txt`, na página de
-   [Releases](https://github.com/gabrielxyz404/Download-Manager/releases/latest).
+   [Releases](https://github.com/zivolabs/Flow-Downloads/releases/latest).
 3. Instale a [extensão do navegador](#extensão-do-navegador) para os downloads do navegador irem para a app.
 
 A app atualiza-se sozinha: procura versões novas uma vez por dia (ou em **⚙ → Ajuda → Procurar atualizações**)
 e só instala um instalador que confira com o SHA-256 publicado.
 
-Problemas ou ideias: **⚙ → Ajuda → Reportar um problema**, ou [Issues](https://github.com/gabrielxyz404/Download-Manager/issues).
+Problemas ou ideias: **⚙ → Ajuda → Reportar um problema**, ou [Issues](https://github.com/zivolabs/Flow-Downloads/issues).
 
 ## Leve em segundo plano
 
@@ -229,7 +229,7 @@ descarregado só se ativares os vídeos).
 
 **Encontraste um problema ou tens uma ideia?** Em **⚙ → Ajuda → Reportar um problema** abre-se o
 formulário do projeto no GitHub (precisa de uma conta GitHub grátis), já com a versão da app preenchida.
-Também podes ir diretamente a [Issues](https://github.com/gabrielxyz404/Download-Manager/issues). Se o
+Também podes ir diretamente a [Issues](https://github.com/zivolabs/Flow-Downloads/issues). Se o
 problema não for óbvio, junta o relatório de **⚙ → Ajuda → Exportar relatório** (não leva links,
 palavras-passe nem cookies).
 
