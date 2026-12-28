@@ -977,7 +977,7 @@ class StallTests(unittest.TestCase):
             done = task.status == Status.COMPLETED
             task.pause()
             task.wait(10)
-            self.assertTrue(done, "never finished")
+            self.assertTrue(done, ("never finished", task.status, task.error, round(time.monotonic() - t0, 1)))
             self.assertLessEqual(crowded, 3, "stuck ones left open at the server")
         finally:
             server.shutdown()
